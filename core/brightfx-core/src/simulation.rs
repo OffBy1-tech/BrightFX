@@ -491,6 +491,17 @@ impl Simulation {
         self.buffer.clear();
     }
 
+    /// Whether the next forward seek can step on from here.
+    #[cfg(test)]
+    pub(crate) fn is_baked(&self) -> bool {
+        self.baked.is_some()
+    }
+
+    /// Removes every particle, as before anything has played.
+    pub(crate) fn clear(&mut self) {
+        self.reset();
+    }
+
     /// Runs baked playback *through* the grid point at or after `time`:
     /// when `time` is rendered, every trigger authored at or before it
     /// has fired, and the simulation may sit up to one step (1/60 s)

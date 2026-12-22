@@ -12,7 +12,6 @@ mod particle;
 mod color;
 mod simulation;
 mod composition;
-#[allow(dead_code)] // `AbiSimulation` uses it from the next commit.
 mod effect;
 pub use effect::{MAX_LAYERS, MAX_LAYER_OFFSET};
 pub use schema::MAX_EMITTER_TRACK_DURATION;

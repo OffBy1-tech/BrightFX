@@ -56,12 +56,13 @@ pub(crate) fn ok_envelope(clamped: &[&'static str]) -> String {
 
 /// As `ok_envelope`, with advisory `warnings`: things the config will do
 /// that the host may not want, reported without rejecting or changing it.
-pub(crate) fn ok_envelope_with_warnings(clamped: &[&'static str], warnings: &[String]) -> String {
+pub(crate) fn ok_envelope_with_warnings<S: serde::Serialize>(clamped: &[S], warnings: &[String]) -> String {
     serde_json::json!({ "ok": true, "clamped": clamped, "warnings": warnings }).to_string()
 }
 
-/// Parses a config the way `set_config` does: JSON syntax, then the
-/// `schemaVersion` gate, then the body. The error is the message
+/// Parses a flat config (versions 1-5) the way `set_config` does: JSON
+/// syntax, then the `schemaVersion` gate, then the body. A version 6 file
+/// is several bodies, not one, so it is refused here. The error is the message
 /// `set_config` would put in its envelope (`invalid JSON: ...`,
 /// `missing or non-numeric schemaVersion`, `unsupported schemaVersion N
 /// (...)`, `invalid config: ...`).
@@ -107,6 +108,7 @@ pub fn err_envelope(message: &str) -> String {
 
 use crate::schema::{ParticleFxConfig, MIN_SCHEMA_VERSION, SCHEMA_VERSION};
 use crate::composition::Composition;
+use crate::effect::{parse_effect, Effect, Parsed};
 use crate::simulation::ParticleInstance;
 
 /// A `Composition` plus the boundary behavior hosts need: JSON config ingest,
@@ -141,7 +143,7 @@ impl AbiSimulation {
     /// fallible constructor duplicating the same parse/version/clamp chain.
     pub fn new(seed: u64) -> Self {
         Self {
-            sim: Composition::new(ParticleFxConfig::default(), seed),
+            sim: Composition::new(Effect::flat(ParticleFxConfig::default()), seed),
             poisoned: false,
             _not_thread_safe: PhantomData,
             #[cfg(feature = "render")]
@@ -204,13 +206,11 @@ impl AbiSimulation {
     }
 
     fn set_config_inner(sim: &mut Composition, json: &str) -> String {
-        let mut config = match parse_config(json) {
-            Ok(config) => config,
+        let Parsed { effect, clamped, warnings } = match parse_json(json).and_then(parse_effect) {
+            Ok(parsed) => parsed,
             Err(message) => return err_envelope(&message),
         };
-        let clamped = config.clamp_to_bounds();
-        let warnings = config.pool_warnings();
-        sim.set_config(config);
+        sim.set_effect(effect);
         ok_envelope_with_warnings(&clamped, &warnings)
     }
 
@@ -595,13 +595,32 @@ mod tests {
     fn the_version_is_checked_before_the_body_is_deserialized() {
         // A future config whose body today's struct cannot parse must still
         // produce the version error, not a confusing serde error.
-        let json = r#"{"schemaVersion": 6, "somethingEntirelyNew": true}"#;
+        let json = r#"{"schemaVersion": 7, "somethingEntirelyNew": true}"#;
         let mut sim = AbiSimulation::new(42);
 
         let result = parse(&sim.set_config(json));
 
         let message = result["error"].as_str().unwrap();
         assert!(message.contains("unsupported schemaVersion"), "got: {message}");
+    }
+
+    #[test]
+    fn a_layered_effect_loads_reports_by_layer_and_rejects_atomically() {
+        use crate::effect::testing::{layer, layered};
+        let mut sim = AbiSimulation::new(42);
+        let clamped = layered(vec![layer("a", serde_json::json!({})), layer("b", serde_json::json!({ "glowRadius": 99.0 }))]);
+        let result = parse(&sim.set_config(&clamped.to_string()));
+        assert_eq!(result, serde_json::json!({ "ok": true, "clamped": ["layers[1].glowRadius"], "warnings": [] }));
+        assert_eq!(sim.config_name(), "Layered");
+        sim.seek(1.5);
+        let before = read_buffer(&sim);
+        assert!(!before.is_empty());
+
+        let mut bad = layered(vec![layer("a", serde_json::json!({})), layer("a", serde_json::json!({}))]);
+        bad["name"] = "Bad".into();
+        assert_eq!(parse(&sim.set_config(&bad.to_string()))["ok"], false);
+        assert_eq!(sim.config_name(), "Layered", "a rejected effect was half applied");
+        assert_eq!(read_buffer(&sim), before);
     }
 
     #[test]
