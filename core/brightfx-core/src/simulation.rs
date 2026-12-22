@@ -81,6 +81,15 @@ pub(crate) fn grid_step(target: f32) -> u32 {
     signed_grid_step(target).clamp(0, u32::MAX as i64) as u32
 }
 
+/// The sizes `set_bounds` accepts.
+pub(crate) fn check_bounds(width: f32, height: f32) -> Result<(), String> {
+    if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
+        Ok(())
+    } else {
+        Err(format!("bounds must be finite and positive, got {width} x {height}"))
+    }
+}
+
 /// One of the track's triggers with the step it fires in resolved ahead
 /// of time: `fire_step` is the absolute grid step at or after its authored
 /// time (`preroll_steps` plus the signed step of the time), so the trigger
@@ -321,10 +330,7 @@ impl Simulation {
     /// the bounds the simulation already has changes nothing and leaves it
     /// alone.
     pub fn set_bounds(&mut self, width: f32, height: f32) -> Result<(), String> {
-        let valid = width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0;
-        if !valid {
-            return Err(format!("bounds must be finite and positive, got {width} x {height}"));
-        }
+        check_bounds(width, height)?;
         let bounds = Some((width, height));
         if bounds != self.bounds {
             self.bounds = bounds;
@@ -485,6 +491,17 @@ impl Simulation {
         self.buffer.clear();
     }
 
+    /// Whether the next forward seek can step on from here.
+    #[cfg(test)]
+    pub(crate) fn is_baked(&self) -> bool {
+        self.baked.is_some()
+    }
+
+    /// Removes every particle, as before anything has played.
+    pub(crate) fn clear(&mut self) {
+        self.reset();
+    }
+
     /// Runs baked playback *through* the grid point at or after `time`:
     /// when `time` is rendered, every trigger authored at or before it
     /// has fired, and the simulation may sit up to one step (1/60 s)
@@ -515,6 +532,18 @@ impl Simulation {
     /// call history. A no-op (empty buffer) if the config has no
     /// `emitter_track`.
     pub fn seek(&mut self, time: f32) {
+        // `duration_cap` bounds the replay: a caller-supplied `time` (a
+        // corrupt project file, a UI bug, ...) can't drive an unbounded
+        // number of synchronous step iterations.
+        if let Some(track) = &self.baked_track {
+            let step = grid_step(time.max(0.0).min(track.duration_cap));
+            self.seek_step(step);
+        }
+    }
+
+    /// `seek` to a grid step counted from t=0, for a caller that has
+    /// already turned a time into one. `step` must be within the track.
+    pub(crate) fn seek_step(&mut self, step: u32) {
         // A handle, not a `take`: the step loop needs `self` mutably, and
         // leaving the field populated means a panic mid-replay cannot
         // strand the simulation without its track.
@@ -523,13 +552,10 @@ impl Simulation {
             None => return,
         };
 
-        // `duration_cap` bounds the loop: a caller-supplied `time` (a
-        // corrupt project file, a UI bug, ...) can't drive an unbounded
-        // number of synchronous step iterations. The pre-roll adds at most
-        // `grid_step(MAX_PREROLL)` steps in front; it is simulated, never
-        // rendered, so `time` still clamps at 0.
-        let target = time.max(0.0).min(track.duration_cap);
-        let n = track.preroll_steps + grid_step(target);
+        // The pre-roll adds at most `grid_step(MAX_PREROLL)` steps in
+        // front; it is simulated, never rendered.
+        debug_assert!(step <= grid_step(track.duration_cap));
+        let n = track.preroll_steps + step;
 
         // On the forward path the `active` the loop starts from is
         // `self.live.emitter_active` as the previous seek left it. That is

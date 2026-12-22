@@ -63,6 +63,28 @@ fn culled(bounds: Option<(f32, f32)>) -> AbiSimulation {
     sim
 }
 
+/// Three layers of the pre-roll fixture: culled, delayed, and faded.
+fn layered() -> AbiSimulation {
+    let path = fixtures_dir().join("ffi-preroll.config.json");
+    let mut effect: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut body = effect.clone();
+    body.as_object_mut().unwrap().remove("emitterTrack");
+    body["kind"] = "particles".into();
+    let layer = |id: &str, field: &str, value: f32| {
+        let mut layer = body.clone();
+        layer["id"] = id.into();
+        layer[field] = value.into();
+        layer
+    };
+    effect["schemaVersion"] = 6.into();
+    effect["layers"] = vec![layer("a", "cullMargin", 0.0), layer("b", "delay", 0.5), layer("c", "opacity", 0.5)].into();
+    let mut sim = AbiSimulation::new(42);
+    for envelope in [sim.set_config(&effect.to_string()), sim.set_bounds(100.0, 100.0)] {
+        assert!(envelope.contains("\"ok\":true"), "{envelope}");
+    }
+    sim
+}
+
 #[test]
 fn seeking_through_and_back_into_a_preroll_does_not_allocate() {
     // The emitter runs from x=-60 to 120, so a 100 px frame culls part of
@@ -71,15 +93,19 @@ fn seeking_through_and_back_into_a_preroll_does_not_allocate() {
     let mut open = culled(None);
     open.seek(0.25);
 
+    let mut stack = layered();
+
     COUNTING.with(|c| c.set(true));
     // The first seek runs the pre-roll and saves its end; the backward
     // ones restore it; the forward ones step on from the last seek.
     for time in [1.0f32, 0.25, 0.0, 0.5, 0.75, 0.1, 0.25] {
         sim.seek(time);
+        stack.seek(time);
     }
     COUNTING.with(|c| c.set(false));
 
     assert!(sim.particle_count() > 0, "vacuous: nothing to copy");
+    assert!(stack.particle_count() > sim.particle_count(), "vacuous: the stack played one layer");
     assert!(sim.particle_count() < open.particle_count(), "vacuous: nothing was culled");
     assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0, "seek allocated");
 }

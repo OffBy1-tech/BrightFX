@@ -149,6 +149,51 @@ example in both on this machine, and fails on the first bit that differs.
 The hashes are not committed, because `sin` and `cos` differ between
 platforms. CI does not run it, since an intended change should fail it.
 
+## Layers
+
+**In progress: schema version 6 can still change until a release carries
+it.** A version 6 file stacks up to 8 particle layers in one effect.
+Versions 1-5 load and play as before, as one layer.
+
+```json
+{
+  "schemaVersion": 6,
+  "id": "...", "name": "...", "category": "magic", "description": "", "icon": "",
+  "emitterTrack": { "duration": 6, "keyframes": [], "triggers": [] },
+  "layers": [
+    { "kind": "particles", "id": "dust", "delay": 0.25, "opacity": 0.8, "shape": "circle", "...": "..." }
+  ]
+}
+```
+
+Layers draw in array order, the first at the back. Each has the fields of a
+flat config except the metadata and `emitterTrack`, plus:
+
+| field | default | meaning |
+|---|---|---|
+| `kind` | required | `particles` |
+| `id` | required | unique; matches the layer across `set_config` calls |
+| `enabled` | `true` | `false`: not simulated, not drawn |
+| `opacity` | 1 | multiplies the layer's alpha, in the particle buffer too |
+| `delay` | 0 | seconds, snapped up to the 1/60 s grid; `seek` only |
+| `offsetX`, `offsetY` | 0 | logical px added to the emitter's position |
+| `seedKey` | from `id` | picks the layer's random sequence; 0 is the host's own seed |
+| `track` | none | its own `keyframes` and `triggers` |
+
+- Every layer follows the effect's `emitterTrack`, or the host's
+  `set_emitter`. The duration and pre-roll are always the effect's.
+- A layer's particles depend on the host's seed and its own `seedKey`, never
+  on its position or the other layers.
+- Each layer has its own pool of 500 particles. The buffer holds the layers'
+  particles back to back, in layer order.
+- `set_config` matches layers by `id`. A match keeps its live particles
+  unless its `seedKey` changed. A disabled layer starts over when enabled.
+- A duplicate or empty `id`, an unknown `kind`, a ninth layer, or an
+  `emitterTrack` inside a layer rejects the whole file. `clamped` and
+  `warnings` name the layer, as in `layers[1].glowRadius`.
+
+`fit_track` and the JavaScript packages do not read version 6 yet.
+
 ## Spin direction
 
 Each particle draws a signed rotation speed `v` uniformly from
