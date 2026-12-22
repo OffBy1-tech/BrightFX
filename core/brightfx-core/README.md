@@ -185,7 +185,8 @@ flat config except the metadata and `emitterTrack`, plus:
 - A layer's particles depend on the host's seed and its own `seedKey`, never
   on its position or the other layers.
 - Each layer has its own pool of 500 particles. The buffer holds the layers'
-  particles back to back, in layer order.
+  particles back to back, in layer order; `layer_particle_start(i)` and
+  `layer_particle_count(i)` say where layer `i`'s are.
 - `set_config` matches layers by `id`. A match keeps its live particles
   unless its `seedKey` changed. A disabled layer starts over when enabled.
 - A duplicate or empty `id`, an unknown `kind`, a ninth layer, or an

@@ -28,6 +28,11 @@ internal static class Native
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr bfx_buffer_ptr(IntPtr sim);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern uint bfx_particle_count(IntPtr sim);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern uint bfx_particle_floats();
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern uint bfx_layer_count(IntPtr sim);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern uint bfx_layer_particle_start(IntPtr sim, uint index);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern uint bfx_layer_particle_count(IntPtr sim, uint index);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern float bfx_duration(IntPtr sim);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] [return: MarshalAs(UnmanagedType.I1)] internal static extern bool bfx_has_content(IntPtr sim);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr bfx_set_viewport(IntPtr sim, uint width, uint height, float scale);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern void bfx_render(IntPtr sim);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr bfx_frame_ptr(IntPtr sim);
@@ -137,6 +142,31 @@ internal sealed class FrameExpectation
     [JsonPropertyName("rgbaFile")] public string RgbaFile { get; set; } = "";
 }
 
+internal sealed class LayerRange
+{
+    [JsonPropertyName("start")] public uint Start { get; set; }
+    [JsonPropertyName("count")] public uint Count { get; set; }
+}
+
+internal sealed class LayersExpectation
+{
+    [JsonPropertyName("seed")] public ulong Seed { get; set; }
+    [JsonPropertyName("seekTimes")] public float[] SeekTimes { get; set; } = [];
+    [JsonPropertyName("particleFloats")] public uint ParticleFloats { get; set; }
+    [JsonPropertyName("tolerance")] public float Tolerance { get; set; }
+    [JsonPropertyName("duration")] public float Duration { get; set; }
+    [JsonPropertyName("layers")] public LayerRange[] Layers { get; set; } = [];
+    [JsonPropertyName("particleCount")] public uint ParticleCount { get; set; }
+    [JsonPropertyName("buffer")] public float[] Buffer { get; set; } = [];
+    [JsonPropertyName("width")] public uint Width { get; set; }
+    [JsonPropertyName("height")] public uint Height { get; set; }
+    [JsonPropertyName("scale")] public float Scale { get; set; }
+    [JsonPropertyName("channelTolerance")] public int ChannelTolerance { get; set; }
+    [JsonPropertyName("maxDifferingPixels")] public int MaxDifferingPixels { get; set; }
+    [JsonPropertyName("nonzeroPixels")] public int NonzeroPixels { get; set; }
+    [JsonPropertyName("rgbaFile")] public string RgbaFile { get; set; } = "";
+}
+
 internal static class Program
 {
     [DoesNotReturn]
@@ -212,6 +242,41 @@ internal static class Program
                 : Math.Abs(got - wanted) > tolerance;
             if (differs) Fail($"float {index} drifted: got {got}, expected {wanted}");
         }
+    }
+
+    private static void ApplyViewport(IntPtr sim, uint width, uint height, float scale)
+    {
+        string envelope = Native.SetViewport(sim, width, height, scale);
+        if (!envelope.Contains("\"ok\":true")) Fail($"viewport rejected: {envelope}");
+    }
+
+    /// Compares the live frame against a recorded one: at most
+    /// `maxDifferingPixels` may be off by more than `channelTolerance`.
+    private static void AssertFrameMatches(
+        IntPtr sim, uint width, uint height, byte[] expected, int channelTolerance, int maxDifferingPixels)
+    {
+        if (Native.bfx_frame_width(sim) != width || Native.bfx_frame_height(sim) != height)
+            Fail("frame dimensions diverged");
+        int length = (int)Native.bfx_frame_len(sim);
+        if (length != expected.Length) Fail($"frame length diverged: {length} vs {expected.Length}");
+        IntPtr framePtr = Native.bfx_frame_ptr(sim);
+        if (framePtr == IntPtr.Zero) Fail("bfx_frame_ptr returned NULL");
+        ReadOnlySpan<byte> actual = Native.View<byte>(framePtr, length);
+
+        int differing = 0;
+        for (int px = 0; px < length; px += 4)
+        {
+            for (int c = 0; c < 4; c++)
+            {
+                if (Math.Abs(actual[px + c] - expected[px + c]) > channelTolerance)
+                {
+                    differing++;
+                    break;
+                }
+            }
+        }
+        if (differing > maxDifferingPixels)
+            Fail($"{differing} pixels drifted beyond {channelTolerance} per channel");
     }
 
     private static int Main()
@@ -303,35 +368,45 @@ internal static class Program
 
         using var frameSim = new Simulation(frameExpected.Seed);
         ApplyConfig(frameSim.Ptr, frameConfigJson, "frame config");
-        string viewportEnvelope = Native.SetViewport(frameSim.Ptr, frameExpected.Width, frameExpected.Height, frameExpected.Scale);
-        if (!viewportEnvelope.Contains("\"ok\":true")) Fail($"viewport rejected: {viewportEnvelope}");
+        ApplyViewport(frameSim.Ptr, frameExpected.Width, frameExpected.Height, frameExpected.Scale);
 
         Drive(frameSim.Ptr, frameExpected.EmitterFrames, frameExpected.BurstFrame, frameExpected.Dt);
         Native.bfx_render(frameSim.Ptr);
 
-        if (Native.bfx_frame_width(frameSim.Ptr) != frameExpected.Width || Native.bfx_frame_height(frameSim.Ptr) != frameExpected.Height)
-            Fail("frame dimensions diverged");
-        int frameLen = (int)Native.bfx_frame_len(frameSim.Ptr);
-        if (frameLen != frameBytes.Length) Fail($"frame length diverged: {frameLen} vs {frameBytes.Length}");
-        IntPtr framePtr = Native.bfx_frame_ptr(frameSim.Ptr);
-        if (framePtr == IntPtr.Zero) Fail("bfx_frame_ptr returned NULL");
-        ReadOnlySpan<byte> actualFrame = Native.View<byte>(framePtr, frameLen);
-
-        int differing = 0;
-        for (int px = 0; px < frameLen; px += 4)
-        {
-            for (int c = 0; c < 4; c++)
-            {
-                if (Math.Abs(actualFrame[px + c] - frameBytes[px + c]) > frameExpected.ChannelTolerance)
-                {
-                    differing++;
-                    break;
-                }
-            }
-        }
-        if (differing > frameExpected.MaxDifferingPixels)
-            Fail($"{differing} pixels drifted beyond {frameExpected.ChannelTolerance} per channel");
+        AssertFrameMatches(
+            frameSim.Ptr, frameExpected.Width, frameExpected.Height, frameBytes, frameExpected.ChannelTolerance, frameExpected.MaxDifferingPixels);
         Console.WriteLine("  ok  the render protocol reproduces the Rust frame");
+
+        string layersConfigJson = File.ReadAllText(Path.Combine(fixtures, "ffi-layers.config.json"));
+        LayersExpectation layersExpected = JsonSerializer.Deserialize<LayersExpectation>(
+            File.ReadAllText(Path.Combine(fixtures, "ffi-layers.expected.json")))!;
+        byte[] layersBytes = File.ReadAllBytes(Path.Combine(fixtures, layersExpected.RgbaFile));
+        if (layersExpected.NonzeroPixels <= 500) Fail("layered fixture is vacuous");
+
+        using var layersSim = new Simulation(layersExpected.Seed);
+        if (Native.bfx_layer_count(layersSim.Ptr) != 1 || Native.bfx_duration(layersSim.Ptr) != -1f || Native.bfx_has_content(layersSim.Ptr))
+            Fail("the default config is not one empty layer with no track");
+        ApplyConfig(layersSim.Ptr, layersConfigJson, "layered config");
+        ApplyViewport(layersSim.Ptr, layersExpected.Width, layersExpected.Height, layersExpected.Scale);
+        foreach (float time in layersExpected.SeekTimes) Native.bfx_seek(layersSim.Ptr, time);
+        AssertBufferMatches(layersSim.Ptr, layersExpected.ParticleCount, layersExpected.ParticleFloats, layersExpected.Buffer, layersExpected.Tolerance);
+
+        uint layerCount = Native.bfx_layer_count(layersSim.Ptr);
+        if (layerCount != layersExpected.Layers.Length) Fail($"layer count diverged: {layerCount} vs {layersExpected.Layers.Length}");
+        for (uint i = 0; i < layerCount; i++)
+        {
+            uint start = Native.bfx_layer_particle_start(layersSim.Ptr, i), count = Native.bfx_layer_particle_count(layersSim.Ptr, i);
+            if (start != layersExpected.Layers[i].Start || count != layersExpected.Layers[i].Count)
+                Fail($"layer {i}'s range diverged: {count} from {start}");
+        }
+        if (Native.bfx_layer_particle_count(layersSim.Ptr, layerCount) != 0) Fail("a layer that does not exist has particles");
+        if (Native.bfx_duration(layersSim.Ptr) != layersExpected.Duration || !Native.bfx_has_content(layersSim.Ptr))
+            Fail("duration or has_content diverged");
+
+        Native.bfx_render(layersSim.Ptr);
+        AssertFrameMatches(
+            layersSim.Ptr, layersExpected.Width, layersExpected.Height, layersBytes, layersExpected.ChannelTolerance, layersExpected.MaxDifferingPixels);
+        Console.WriteLine("  ok  a layered effect reproduces the Rust buffer, layer ranges, and frame");
 
         // --- culling and warnings ---
         // No viewport here (sprite mode): bfx_set_bounds is the only way to
@@ -381,6 +456,10 @@ internal static class Program
 
         if (Native.bfx_particle_count(IntPtr.Zero) != 0) Fail("null handle was not tolerated");
         if (Native.bfx_buffer_ptr(IntPtr.Zero) != IntPtr.Zero) Fail("null handle was not tolerated");
+        if (Native.bfx_layer_count(IntPtr.Zero) != 0 || Native.bfx_layer_particle_start(IntPtr.Zero, 0) != 0
+            || Native.bfx_layer_particle_count(IntPtr.Zero, 0) != 0 || Native.bfx_duration(IntPtr.Zero) != -1f
+            || Native.bfx_has_content(IntPtr.Zero))
+            Fail("null handle was not tolerated by the layer calls");
         Native.bfx_advance(IntPtr.Zero, 0.016f);
         Native.bfx_seek(IntPtr.Zero, 1.0f);
         if (!Native.SetBounds(IntPtr.Zero, 100f, 100f).Contains("\"ok\":false")) Fail("bfx_set_bounds accepted a null handle");
