@@ -200,8 +200,19 @@ impl Renderer {
     /// Clears the frame and draws every particle in buffer order. A no-op
     /// until a viewport is set.
     pub fn render(&mut self, particles: &[ParticleInstance], config: &ParticleFxConfig) {
-        let Some(vp) = self.viewport else { return };
+        self.clear();
+        self.draw(particles, config);
+    }
+
+    /// Makes the frame fully transparent.
+    pub fn clear(&mut self) {
         self.frame.fill(0);
+    }
+
+    /// Draws every particle in buffer order over what the frame already
+    /// holds, so calls stack back to front. A no-op until a viewport is set.
+    pub fn draw(&mut self, particles: &[ParticleInstance], config: &ParticleFxConfig) {
+        let Some(vp) = self.viewport else { return };
         let shape = shapes::shape_for(config.shape);
         for p in particles {
             let alpha = p.color[3];
@@ -513,6 +524,26 @@ fn stamp_glow<B: blend::Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]], width: us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draw_stacks_on_the_frame_and_render_clears_it_first() {
+        let config = ParticleFxConfig { glow_bloom: false, blend_mode: crate::schema::BlendMode::SourceOver, ..Default::default() };
+        let dot = |x: f32| [ParticleInstance { x, y: 10.0, size: 4.0, rotation: 0.0, color: [1.0; 4] }];
+        let mut r = Renderer::new();
+        r.set_viewport(40, 20, 1.0).unwrap();
+        let alpha = |r: &Renderer, x: usize| r.frame()[(10 * 40 + x) * 4 + 3];
+
+        r.draw(&dot(10.0), &config);
+        r.draw(&dot(30.0), &config);
+        assert!(alpha(&r, 10) > 0 && alpha(&r, 30) > 0, "the second draw erased the first");
+
+        r.render(&dot(30.0), &config);
+        assert_eq!(alpha(&r, 10), 0, "render kept the old frame");
+        assert!(alpha(&r, 30) > 0);
+
+        r.clear();
+        assert!(r.frame().iter().all(|&b| b == 0));
+    }
 
     #[test]
     fn next_run_skips_nan_and_zero_and_finds_positive_runs() {

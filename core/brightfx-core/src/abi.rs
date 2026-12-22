@@ -106,14 +106,15 @@ pub fn err_envelope(message: &str) -> String {
 }
 
 use crate::schema::{ParticleFxConfig, MIN_SCHEMA_VERSION, SCHEMA_VERSION};
-use crate::simulation::{ParticleInstance, Simulation};
+use crate::composition::Composition;
+use crate::simulation::ParticleInstance;
 
-/// A `Simulation` plus the boundary behavior hosts need: JSON config ingest,
+/// A `Composition` plus the boundary behavior hosts need: JSON config ingest,
 /// result envelopes, and panic containment.
 ///
 /// Not `Send` or `Sync` — a handle must be driven from one thread.
 pub struct AbiSimulation {
-    sim: Simulation,
+    sim: Composition,
     /// Set when `guard` catches a panic during a mutating call. A panic
     /// leaves the simulation logically torn, so rather than let the host keep
     /// reading that state frame after frame, every subsequent operation
@@ -140,7 +141,7 @@ impl AbiSimulation {
     /// fallible constructor duplicating the same parse/version/clamp chain.
     pub fn new(seed: u64) -> Self {
         Self {
-            sim: Simulation::new(ParticleFxConfig::default(), seed),
+            sim: Composition::new(ParticleFxConfig::default(), seed),
             poisoned: false,
             _not_thread_safe: PhantomData,
             #[cfg(feature = "render")]
@@ -176,7 +177,7 @@ impl AbiSimulation {
     }
 
     /// `poisoning`, for operations on the simulation alone.
-    fn guard_mut<T>(&mut self, f: impl FnOnce(&mut Simulation) -> T) -> Option<T> {
+    fn guard_mut<T>(&mut self, f: impl FnOnce(&mut Composition) -> T) -> Option<T> {
         self.poisoning(|this| f(&mut this.sim))
     }
 
@@ -202,7 +203,7 @@ impl AbiSimulation {
             .unwrap_or_else(|| err_envelope(POISONED_MESSAGE))
     }
 
-    fn set_config_inner(sim: &mut Simulation, json: &str) -> String {
+    fn set_config_inner(sim: &mut Composition, json: &str) -> String {
         let mut config = match parse_config(json) {
             Ok(config) => config,
             Err(message) => return err_envelope(&message),
@@ -320,7 +321,7 @@ impl AbiSimulation {
     #[cfg(feature = "render")]
     fn guard_render<T>(
         &mut self,
-        f: impl FnOnce(&Simulation, &mut crate::render::Renderer) -> T,
+        f: impl FnOnce(&Composition, &mut crate::render::Renderer) -> T,
     ) -> Option<T> {
         self.poisoning(|this| f(&this.sim, &mut this.renderer))
     }
@@ -365,7 +366,7 @@ impl AbiSimulation {
     /// `set_viewport` succeeds.
     #[cfg(feature = "render")]
     pub fn render(&mut self) {
-        self.guard_render(|sim, renderer| renderer.render(sim.buffer(), sim.config()));
+        self.guard_render(|sim, renderer| sim.render(renderer));
     }
 
     /// Start of the frame: `frame_len()` bytes of premultiplied RGBA8,

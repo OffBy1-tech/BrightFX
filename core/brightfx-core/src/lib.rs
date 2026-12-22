@@ -11,6 +11,7 @@ pub use rng::Rng;
 mod particle;
 mod color;
 mod simulation;
+mod composition;
 pub use schema::MAX_EMITTER_TRACK_DURATION;
 pub use schema::{clamp_or_default, sanitize_preroll, MAX_CULL_MARGIN, MAX_PREROLL};
 pub use simulation::{ParticleInstance, Simulation};
