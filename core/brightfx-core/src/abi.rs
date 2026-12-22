@@ -234,6 +234,52 @@ impl AbiSimulation {
         self.sim.particle_count() as u32
     }
 
+    /// Layers in the current effect, disabled ones included, so an index
+    /// here is an index into the config's `layers`. 1 for a flat config.
+    pub fn layer_count(&self) -> u32 {
+        if self.poisoned {
+            return 0;
+        }
+        self.sim.layer_count() as u32
+    }
+
+    /// Index of layer `index`'s first particle in the buffer. Layers are
+    /// back to back in order, so an empty layer starts where the next one
+    /// does. 0 for a layer that does not exist. Valid as long as
+    /// `buffer_ptr`'s contents are, and changes with them.
+    pub fn layer_particle_start(&self, index: u32) -> u32 {
+        self.layer_range(index).start as u32
+    }
+
+    /// How many particles layer `index` has in the buffer. 0 for a layer
+    /// that is disabled, still in its delay, or does not exist.
+    pub fn layer_particle_count(&self, index: u32) -> u32 {
+        self.layer_range(index).len() as u32
+    }
+
+    fn layer_range(&self, index: u32) -> std::ops::Range<usize> {
+        if self.poisoned {
+            return 0..0;
+        }
+        self.sim.layer_range(index as usize)
+    }
+
+    /// The effect's `emitterTrack` duration in seconds, after clamping, or
+    /// -1 when it has no track and `seek` does nothing.
+    pub fn duration(&self) -> f32 {
+        if self.poisoned {
+            return -1.0;
+        }
+        self.sim.duration().unwrap_or(-1.0)
+    }
+
+    /// Whether `render` has anything to draw. Hosts that skip empty frames
+    /// should ask this rather than compare `particle_count` to 0: not every
+    /// kind of layer will be made of particles.
+    pub fn has_content(&self) -> bool {
+        !self.poisoned && self.sim.has_content()
+    }
+
     /// Number of `f32` values per particle in the flat buffer. Hosts derive
     /// their stride from this instead of hardcoding it.
     ///
@@ -621,6 +667,46 @@ mod tests {
         assert_eq!(parse(&sim.set_config(&bad.to_string()))["ok"], false);
         assert_eq!(sim.config_name(), "Layered", "a rejected effect was half applied");
         assert_eq!(read_buffer(&sim), before);
+    }
+
+    #[test]
+    fn layer_ranges_cover_the_buffer_in_order() {
+        use crate::effect::testing::{flat, layer, layered};
+        let json = |value| serde_json::Value::to_string(&value);
+        let mut sim = AbiSimulation::new(42);
+        assert_eq!((sim.layer_count(), sim.duration(), sim.has_content()), (1, -1.0, false));
+
+        sim.set_config(&json(layered(vec![
+            layer("a", serde_json::json!({})),
+            layer("off", serde_json::json!({ "enabled": false })),
+            layer("late", serde_json::json!({ "delay": 1.0 })),
+            layer("b", serde_json::json!({})),
+        ])));
+        sim.seek(0.5);
+        let range = |sim: &AbiSimulation, i| (sim.layer_particle_start(i), sim.layer_particle_count(i));
+        let a = sim.layer_particle_count(0);
+        assert!(a > 0 && sim.has_content());
+        assert_eq!((sim.layer_count(), sim.duration()), (4, 4.0));
+        assert_eq!((range(&sim, 0), range(&sim, 1), range(&sim, 2)), ((0, a), (a, 0), (a, 0)));
+        assert_eq!(range(&sim, 3), (a, sim.particle_count() - a));
+        assert_eq!((range(&sim, 4), range(&sim, u32::MAX)), ((0, 0), (0, 0)));
+
+        sim.set_config(&json(flat()));
+        sim.seek(0.5);
+        assert_eq!((sim.layer_count(), range(&sim, 0)), (1, (0, sim.particle_count())));
+
+        sim.set_config(&json(layered(vec![])));
+        assert_eq!((sim.layer_count(), sim.has_content(), sim.duration()), (0, false, 4.0));
+    }
+
+    #[test]
+    fn a_poisoned_simulation_reports_no_layers() {
+        let mut sim = AbiSimulation::new(42);
+        sim.set_emitter(0.0, 0.0, 0.0, 0.0, true);
+        sim.advance(0.1);
+        assert!(sim.has_content() && sim.layer_particle_count(0) > 0);
+        sim.poisoned = true;
+        assert_eq!((sim.layer_count(), sim.layer_particle_count(0), sim.duration(), sim.has_content()), (0, 0, -1.0, false));
     }
 
     #[test]
