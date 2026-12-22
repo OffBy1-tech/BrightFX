@@ -89,7 +89,7 @@ pub fn parse_config_value(mut value: serde_json::Value) -> Result<ParticleFxConf
         .and_then(|v| v.as_u64())
         .ok_or_else(|| "missing or non-numeric schemaVersion".to_string())?;
     if !(MIN_SCHEMA_VERSION as u64..=SCHEMA_VERSION as u64).contains(&version) {
-        return Err(unsupported_version_message(version));
+        return Err(unsupported_version_message(version, SCHEMA_VERSION));
     }
     migrate(&mut value, version);
 
@@ -429,8 +429,8 @@ fn migrate(value: &mut serde_json::Value, from: u64) {
     }
 }
 
-fn unsupported_version_message(found: u64) -> String {
-    format!("unsupported schemaVersion {found} (this build supports {MIN_SCHEMA_VERSION}-{SCHEMA_VERSION})")
+pub(crate) fn unsupported_version_message(found: u64, newest: u32) -> String {
+    format!("unsupported schemaVersion {found} (this build supports {MIN_SCHEMA_VERSION}-{newest})")
 }
 
 #[cfg(test)]

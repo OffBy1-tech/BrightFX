@@ -11,6 +11,12 @@ use crate::particle::MAX_PARTICLES;
 /// (`spinDirection`, `cullMargin`, and `preroll` default).
 pub const SCHEMA_VERSION: u32 = 5;
 
+/// The version whose files hold a `layers` array instead of one flat body.
+/// Read by `AbiSimulation::set_config` alone: `ParticleFxConfig` and
+/// everything typed as one stay at `SCHEMA_VERSION`. Not final until a
+/// release carries it.
+pub const LAYERED_SCHEMA_VERSION: u32 = 6;
+
 /// The oldest config schema version this build still reads. `AbiSimulation`
 /// accepts `MIN_SCHEMA_VERSION..=SCHEMA_VERSION`, migrates an older config
 /// forward on load, and rejects anything else -- so a build that predates
