@@ -142,6 +142,13 @@ and diff the directories: a speedup that should not change pixels can be
 held to bit-identical output, and one that legitimately does can be
 measured rather than eyeballed.
 
+For a refactor that must change nothing, `core/scripts/compare-baseline.sh
+[base-ref]` checks the whole path, particles as well as pixels. It builds
+the working tree and the base (default `origin/main`), runs the `baseline`
+example in both on this machine, and fails on the first bit that differs.
+The hashes are not committed, because `sin` and `cos` differ between
+platforms. CI does not run it, since an intended change should fail it.
+
 ## Spin direction
 
 Each particle draws a signed rotation speed `v` uniformly from

@@ -171,7 +171,7 @@ core/
   brightfx-wasm/     wasm-bindgen wrapper
   fixtures/          the shared cross-target protocol and expected output
   harnesses/         Node, Swift, and C# smoke harnesses
-  scripts/           smoke-all.sh, gen-header.sh
+  scripts/           smoke-all.sh, gen-header.sh, compare-baseline.sh
 ```
 
 ## License
