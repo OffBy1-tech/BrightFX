@@ -201,8 +201,14 @@ pub fn clamp_or_default(value: f32, min: f32, max: f32, default: f32) -> f32 {
 /// sanitizing twice changes nothing. Seconds on the grid, such as 0.5 and
 /// 5, come through unchanged.
 pub fn sanitize_preroll(preroll: f32) -> f32 {
-    let steps = crate::simulation::grid_step(clamp_or_default(preroll, 0.0, MAX_PREROLL, 0.0));
-    (steps as f64 / crate::simulation::GRID_RATE) as f32
+    snap_up_to_grid(preroll, MAX_PREROLL).0
+}
+
+/// `seconds` clamped into `0..=max` (NaN is 0) and snapped up to the
+/// 1/60 s grid, as seconds and as whole steps.
+pub(crate) fn snap_up_to_grid(seconds: f32, max: f32) -> (f32, u32) {
+    let steps = crate::simulation::grid_step(clamp_or_default(seconds, 0.0, max, 0.0));
+    ((steps as f64 / crate::simulation::GRID_RATE) as f32, steps)
 }
 
 /// Upper bound on `cullMargin`, in logical px. A sanity limit, well past any
@@ -226,6 +232,25 @@ pub struct EmitterTrack {
     pub preroll: f32,
     pub keyframes: Vec<EmitterKeyframe>,
     pub triggers: Vec<EmitterTrigger>,
+}
+
+impl EmitterTrack {
+    /// The track's part of `ParticleFxConfig::clamp_to_bounds`, by itself
+    /// for a layered effect, whose track is not in any one layer.
+    pub(crate) fn clamp_to_bounds(&mut self) -> Vec<&'static str> {
+        let mut changed = Vec::new();
+        let duration = clamp_or_default(self.duration, 0.0, MAX_EMITTER_TRACK_DURATION, 0.0);
+        if duration.to_bits() != self.duration.to_bits() {
+            self.duration = duration;
+            changed.push("emitterTrack.duration");
+        }
+        let preroll = sanitize_preroll(self.preroll);
+        if preroll.to_bits() != self.preroll.to_bits() {
+            self.preroll = preroll;
+            changed.push("emitterTrack.preroll");
+        }
+        changed
+    }
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -397,15 +422,9 @@ impl ParticleFxConfig {
             clamp(margin, 0.0, MAX_CULL_MARGIN, 0.0, "cullMargin");
         }
 
-        // Last of the `clamp` calls: the closure holds `changed` until then.
+        // After the last `clamp` call: the closure holds `changed` until then.
         if let Some(track) = self.emitter_track.as_mut() {
-            clamp(&mut track.duration, 0.0, MAX_EMITTER_TRACK_DURATION, 0.0, "emitterTrack.duration");
-            // Not through `clamp`: a pre-roll also snaps to the step grid.
-            let preroll = sanitize_preroll(track.preroll);
-            if preroll.to_bits() != track.preroll.to_bits() {
-                track.preroll = preroll;
-                changed.push("emitterTrack.preroll");
-            }
+            changed.extend(track.clamp_to_bounds());
         }
 
         // Reported once for the whole list: field names are static strings,
