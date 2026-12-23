@@ -53,7 +53,7 @@ sim.dispose();                                    // free the wasm handle
 
 `EffectConfig` is either a flat effect or a layered one (schema version 6),
 which has a `layers` array of particle layers and surfaces, and optional `bloom`. The [core README](https://github.com/OffBy1-tech/BrightFX/blob/main/core/brightfx-core/README.md#layers)
-has the format. It can still change until a release carries it.
+has the format.
 
 `BrightFX.init` loads the wasm once per module instance and every later call
 shares that same load; if it fails the cache clears so a corrected call can
