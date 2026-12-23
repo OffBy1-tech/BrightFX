@@ -237,10 +237,11 @@ separate from a particle layer's own `glowBloom`.
 - Where there is more light than the layers' own alpha accounts for, alpha is
   raised to the brightest channel, so a halo shows over whatever the host
   puts behind the frame.
-- With bloom on, the renderer keeps a floating-point frame of 16 bytes a
-  pixel, about 33 MB at 1920x1080. It is allocated in `set_config` or
-  `set_viewport`, either of which returns an error if it cannot be. With
-  bloom off there is no such frame and nothing extra is done.
+- With bloom on, the renderer keeps working frames of 19 bytes a pixel, about
+  39 MB at 1920x1080. They are allocated in `set_config` or `set_viewport`,
+  either of which returns an error if they cannot be, and a resize briefly
+  holds the old and new ones together. With bloom off there are no such frames
+  and nothing extra is done.
 - Like surfaces, it uses no platform math; `ffi-bloom` holds every harness to
   the same bytes.
 
