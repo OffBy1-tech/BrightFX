@@ -35,6 +35,9 @@ const GOLDEN_W: usize = RENDER_W as usize / DOWNSAMPLE;
 const GOLDEN_H: usize = RENDER_H as usize / DOWNSAMPLE;
 const GOLDEN_TIME: f32 = 3.0;
 const CHANNEL_TOLERANCE: u8 = 4;
+/// Under this a golden frame shows too little to catch a change. The
+/// sparsest, bubbles, paints 329.
+const MIN_PAINTED: usize = 200;
 /// 0.5% of the frame.
 const MAX_DIFFERING_PIXELS: usize = GOLDEN_W * GOLDEN_H / 200;
 
@@ -239,7 +242,7 @@ fn golden_frames_match() {
         let frame = render_golden(&json);
         let path = golden_dir().join(format!("{name}.rgba"));
         let painted = frame.chunks(4).filter(|px| px[3] != 0).count();
-        assert!(painted > 50, "{name}: golden frame is vacuous ({painted} painted pixels)");
+        assert!(painted > MIN_PAINTED, "{name}: golden frame is vacuous ({painted} painted pixels)");
         if regenerate {
             std::fs::write(&path, &frame).unwrap();
             eprintln!("regenerated {}", path.display());

@@ -1,7 +1,7 @@
 mod common;
 
 use brightfx_core::*;
-use common::LIBM_DRIFT_TOLERANCE;
+use common::{load_or_regenerate, LIBM_DRIFT_TOLERANCE};
 use std::path::Path;
 
 fn fire_config() -> ParticleFxConfig {
@@ -137,18 +137,7 @@ fn golden_output_matches_committed_fixture() {
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden_fire.json");
     let actual = run_and_summarize();
 
-    if std::env::var("BRIGHTFX_UPDATE_GOLDEN").is_ok() {
-        std::fs::create_dir_all(fixture_path.parent().unwrap()).unwrap();
-        std::fs::write(&fixture_path, serde_json::to_string_pretty(&actual).unwrap()).unwrap();
-        return;
-    }
-
-    let expected_str = std::fs::read_to_string(&fixture_path).unwrap_or_else(|_| {
-        panic!(
-            "no golden fixture at {fixture_path:?} -- run with BRIGHTFX_UPDATE_GOLDEN=1 to create it"
-        )
-    });
-    let expected: serde_json::Value = serde_json::from_str(&expected_str).unwrap();
+    let Some(expected) = load_or_regenerate(&fixture_path, || actual.clone()) else { return };
     assert_values_close(&actual, &expected, "$");
 }
 
