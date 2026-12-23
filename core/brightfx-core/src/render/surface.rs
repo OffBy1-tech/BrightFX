@@ -250,7 +250,8 @@ impl Shade for Seal {
 
         let pulse = 0.88 + 0.12 * cos_turns(self.phase - r);
         let light = (light.min(1.0) + 0.05 * smooth(0.0, 1.0, r)) * pulse * smooth(self.edge, 1.0, r);
-        (light.min(1.0), light * light)
+        let light = light.min(1.0);
+        (light, light * light)
     }
 }
 
@@ -467,6 +468,18 @@ mod tests {
                 lit += usize::from(px[3] > 40 && r < 30.0);
             }
             assert!(lit > 700, "{:?} lights only {lit} pixels", figure.shape);
+        }
+    }
+
+    #[test]
+    fn a_seal_and_petals_never_let_color_exceed_alpha() {
+        for figure in FINE {
+            for (thickness, alpha) in [(2.0, 0.3), (2.0, 0.9), (6.0, 0.5)] {
+                let figure = Figure { thickness, alpha, radius: 45.0, primary: [0.0; 3], secondary: [1.0; 3], ..figure };
+                let frame = draw(figure, BlendMode::SourceOver, 1.0);
+                let over = frame.frame().chunks(4).filter(|px| px[..3].iter().any(|c| *c > px[3])).count();
+                assert_eq!(over, 0, "{:?} at {thickness}, {alpha}", figure.shape);
+            }
         }
     }
 
