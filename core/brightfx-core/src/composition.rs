@@ -215,8 +215,8 @@ impl Composition {
         for layer in &self.layers {
             match (&layer.player, &layer.spec.body) {
                 (Player::Surface(surface), _) => {
-                    if let Some(ring) = surface.ring(layer.spec.opacity) {
-                        renderer.draw_ring(&ring, surface.config().blend_mode);
+                    if let Some(figure) = surface.figure(layer.spec.opacity) {
+                        renderer.draw_figure(&figure, surface.config().blend_mode);
                     }
                 }
                 (Player::Particles(_), LayerBody::Particles(config)) => {
@@ -256,7 +256,7 @@ impl Composition {
     pub fn has_content(&self) -> bool {
         !self.buffer.is_empty()
             || self.layers.iter().any(|layer| match &layer.player {
-                Player::Surface(surface) => surface.ring(layer.spec.opacity).is_some(),
+                Player::Surface(surface) => surface.figure(layer.spec.opacity).is_some(),
                 _ => false,
             })
     }
@@ -622,9 +622,9 @@ mod tests {
         assert!(alone.frame() == frame(&comp), "frames differ");
     }
 
-    fn drawn(comp: &Composition) -> Vec<Option<crate::surface::Ring>> {
+    fn drawn(comp: &Composition) -> Vec<Option<crate::surface::Figure>> {
         let ring = |layer: &Layer| match &layer.player {
-            Player::Surface(surface) => surface.ring(layer.spec.opacity),
+            Player::Surface(surface) => surface.figure(layer.spec.opacity),
             _ => None,
         };
         comp.layers.iter().map(ring).collect()

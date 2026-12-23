@@ -52,12 +52,18 @@
 //! from an edge read as one top-to-bottom colour ramp. Dealing each
 //! particle a colour from the seeded RNG breaks that link wherever the
 //! particle lands.
+//!
+//! `library` holds the presets that are one flat config. `layered_library`
+//! holds those with layers, as the JSON documents they are: a layer has no
+//! typed form here. `documents` is both, as written to disk.
 
 use brightfx_core::schema::{ColorStop, EmitterTrack};
 use brightfx_core::{
     BlendMode, Category, ColorMode, EmissionPattern, EmitterConfig, ParticleFxConfig, ParticleShape, SizeCurve,
-    SpinDirection, MAX_EMITTER_TRACK_DURATION, PLAYBACK_STEP,
+    SpinDirection, LAYERED_SCHEMA_VERSION, MAX_EMITTER_TRACK_DURATION, PLAYBACK_STEP,
 };
+use serde::Serialize;
+use serde_json::{json, Value};
 
 use crate::fit::emitter_cull_margin;
 use crate::sweep_track;
@@ -554,7 +560,7 @@ pub fn flight_arc() -> ParticleFxConfig {
     c
 }
 
-/// Every preset, by file stem, in the order they are documented.
+/// Every flat preset, by file stem, in the order they are documented.
 pub fn library() -> Vec<(&'static str, ParticleFxConfig)> {
     vec![
         ("confetti", confetti()),
@@ -567,10 +573,146 @@ pub fn library() -> Vec<(&'static str, ParticleFxConfig)> {
     ]
 }
 
+/// A magic circle turning around a slow flower, with a comet between them
+/// and dust drifting out: every kind of layer, under bloom.
+///
+/// Everything is centered, and 830 px across so that it also fits the
+/// 1080 px width of the 9:16 delivery frame; `fit_track` moves the center
+/// and stretches the comet's path but leaves sizes as they are. Each
+/// surface is continuous with no fade, so a composition can window the
+/// preset anywhere, as with the others.
+fn moon_seal() -> Value {
+    let (cx, cy) = (FRAME_W / 2.0, FRAME_H / 2.0);
+    let surface = |id: &str, name: &str, shape: &str, radius: f64, colors: [&str; 2], rest: Value| {
+        let mut layer = json!({
+            "kind": "surface", "id": id, "name": name, "surface": shape, "playback": "continuous",
+            "blendMode": "lighter", "radius": radius, "primaryColor": colors[0], "secondaryColor": colors[1],
+        });
+        layer.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        layer
+    };
+
+    // A lap every 9 s, against the seal's rim. Rounded, so that the last
+    // bit of a platform's cosine cannot change the file.
+    const STOPS: i64 = 36;
+    let orbit = crate::sweep::legged_track(0.25, TRACK_DURATION, PRESET_PREROLL, |_, i| {
+        let angle = -(i.rem_euclid(STOPS) as f32) / STOPS as f32 * std::f32::consts::TAU;
+        let at = |center: f32, offset: f32| ((center + offset) * 10.0).round() / 10.0;
+        (at(cx, 292.0 * angle.cos()), at(cy, 292.0 * angle.sin()))
+    });
+    let light = ParticleFxConfig {
+        shape: ParticleShape::GlowDisc,
+        blend_mode: BlendMode::Lighter,
+        glow_bloom: true,
+        gravity_x: 0.0,
+        gravity_y: 0.0,
+        color_mode: ColorMode::GradientLifetime,
+        end_alpha: 0.0,
+        ..Default::default()
+    };
+    let comet = ParticleFxConfig {
+        emitter: emitter(1.6, 24, EmissionPattern::RadialBurst, 0.0, 360.0),
+        shape: ParticleShape::SparkleStar,
+        glow_radius: 9.0,
+        initial_speed_min: 0.0,
+        initial_speed_max: 0.35,
+        turbulence: 0.03,
+        lifetime_min: 60.0,
+        lifetime_max: 130.0,
+        start_size: 6.0,
+        peak_size: 7.0,
+        end_size: 1.0,
+        size_curve: SizeCurve::LinearShrink,
+        primary_color: "#FFE9FB".into(),
+        secondary_color: "#C79BFF".into(),
+        accent_color: "#5B4DFF".into(),
+        start_alpha: 0.7,
+        peak_alpha: 0.7,
+        ..light.clone()
+    };
+    let dust = ParticleFxConfig {
+        emitter: emitter(0.45, 24, EmissionPattern::RadialBurst, 0.0, 360.0),
+        glow_radius: 6.0,
+        initial_speed_min: 0.4,
+        initial_speed_max: 2.0,
+        drag: 0.998,
+        turbulence: 0.1,
+        lifetime_min: 180.0,
+        lifetime_max: 300.0,
+        start_size: 2.0,
+        peak_size: 4.0,
+        end_size: 1.0,
+        size_curve: SizeCurve::GrowShrink,
+        primary_color: "#FFF1C9".into(),
+        secondary_color: "#FFB7DD".into(),
+        accent_color: "#8F7BFF".into(),
+        start_alpha: 0.0,
+        peak_alpha: 0.9,
+        ..light
+    };
+
+    json!({
+        "schemaVersion": LAYERED_SCHEMA_VERSION,
+        "id": "moon-seal",
+        "name": "Moon Seal",
+        "category": "magic",
+        "description": "A magic circle turning around a slow flower, in drifting dust",
+        "author": "Off By 1",
+        "icon": "moon",
+        "bloom": { "strength": 0.7, "radius": 26 },
+        "emitterTrack": short(&sweep_track((cx, cy), (cx, cy), 2.0 * TRACK_DURATION, TRACK_DURATION, PRESET_PREROLL)),
+        "layers": [
+            surface("seal", "Violet seal", "seal", 400.0, ["#6A3CFF", "#E9DDFF"],
+                json!({ "thickness": 2.4, "symmetry": 7, "period": 14, "opacity": 0.85 })),
+            surface("halo", "Halo", "ring", 262.0, ["#7A3CFF", "#CFE0FF"],
+                json!({ "thickness": 90, "symmetry": 3, "spin": 24, "opacity": 0.4 })),
+            particle_layer("comet", "Comet", &comet, Some(&orbit)),
+            surface("petals", "Silk petals", "petals", 215.0, ["#FF4F9A", "#FFE2B0"],
+                json!({ "thickness": 2.2, "symmetry": 8, "period": 8, "spin": 3 })),
+            particle_layer("dust", "Stardust", &dust, None),
+        ],
+    })
+}
+
+/// `value` as a document whose numbers are the shortest that read back as
+/// the same f32. `serde_json::to_value` would widen them to 17 digits.
+fn short(value: &impl Serialize) -> Value {
+    serde_json::from_str(&serde_json::to_string(value).expect("serializes")).expect("its own output parses")
+}
+
+/// A flat config as a version 6 layer: without what belongs to the effect.
+fn particle_layer(id: &str, name: &str, config: &ParticleFxConfig, track: Option<&EmitterTrack>) -> Value {
+    let mut layer = short(config);
+    let fields = layer.as_object_mut().expect("a config is an object");
+    for key in ["schemaVersion", "category", "description", "author", "icon", "emitterTrack"] {
+        fields.remove(key);
+    }
+    fields.insert("kind".into(), "particles".into());
+    fields.insert("id".into(), id.into());
+    fields.insert("name".into(), name.into());
+    if let Some(track) = track {
+        // The duration and pre-roll are the effect's.
+        let track = short(track);
+        fields.insert("track".into(), json!({ "keyframes": track["keyframes"], "triggers": track["triggers"] }));
+    }
+    layer
+}
+
+/// Every preset with layers, by file stem.
+pub fn layered_library() -> Vec<(&'static str, Value)> {
+    vec![("moon-seal", moon_seal())]
+}
+
+/// Every preset, by file stem, as the text of its file.
+pub fn documents() -> Vec<(&'static str, String)> {
+    let flat = library().into_iter().map(|(name, config)| (name, render_json(&config)));
+    flat.chain(layered_library().into_iter().map(|(name, effect)| (name, render_json(&effect)))).collect()
+}
+
 /// The exact bytes `gen_presets` writes for a preset: compact JSON plus a
 /// trailing newline. Compact because the files are generated, not edited,
 /// and the scatter presets carry thousands of keyframes.
-pub fn render_json(config: &ParticleFxConfig) -> String {
+pub fn render_json(config: &impl Serialize) -> String {
     let mut json = serde_json::to_string(config).expect("preset serializes");
     json.push('\n');
     json
@@ -650,6 +792,7 @@ mod tests {
     #[test]
     fn every_preset_has_its_own_icon() {
         let mut icons: Vec<String> = library().into_iter().map(|(_, c)| c.icon).collect();
+        icons.extend(layered_library().iter().map(|(_, effect)| effect["icon"].as_str().unwrap().to_string()));
         icons.sort();
         let count = icons.len();
         icons.dedup();
@@ -660,6 +803,9 @@ mod tests {
     fn every_preset_is_named_after_its_file_stem() {
         for (name, config) in library() {
             assert_eq!(config.id, name);
+        }
+        for (name, effect) in layered_library() {
+            assert_eq!(effect["id"], name);
         }
     }
 

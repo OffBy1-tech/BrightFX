@@ -2,7 +2,7 @@
 //! Run: `cargo run -p brightfx-tracks --example gen_presets -- ../presets`
 //! (from `core/`; from the repo root the path is `presets`).
 
-use brightfx_tracks::presets::{library, render_json};
+use brightfx_tracks::presets::documents;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -11,7 +11,7 @@ fn main() {
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
 
-    let names: BTreeSet<&str> = library().iter().map(|(name, _)| *name).collect();
+    let names: BTreeSet<&str> = documents().into_iter().map(|(name, _)| name).collect();
 
     // Remove any preset the library no longer names, so the directory
     // never accumulates files for presets that were renamed or deleted.
@@ -27,9 +27,9 @@ fn main() {
         }
     }
 
-    for (name, config) in library() {
+    for (name, json) in documents() {
         let path = dir.join(format!("{name}.brightfx.json"));
-        std::fs::write(&path, render_json(&config)).unwrap();
+        std::fs::write(&path, json).unwrap();
         println!("wrote {}", path.display());
     }
 }

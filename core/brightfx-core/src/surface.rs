@@ -18,13 +18,31 @@ pub const MAX_SURFACE_RADIUS: f32 = 8192.0;
 pub const MAX_SURFACE_SCALE: f32 = 100.0;
 /// Upper bound on a surface's `symmetry`.
 pub const MAX_SURFACE_SYMMETRY: u32 = 64;
+/// Lower bound on a surface's `period`, in seconds.
+pub const MIN_SURFACE_PERIOD: f32 = 0.1;
 /// Bound on `rotation`, in degrees, and `spin`, in degrees per second.
 pub const MAX_SURFACE_ANGLE: f32 = 100_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum SurfaceShape {
+    /// A bright line with a glow trailing inward.
     Ring,
+    /// A magic circle around a star.
+    Seal,
+    /// A flower of three rings of petals.
+    Petals,
+}
+
+impl SurfaceShape {
+    /// The `thickness` and `symmetry` of a config that leaves them out.
+    fn defaults(self) -> (f32, u32) {
+        match self {
+            Self::Ring => (24.0, 0),
+            Self::Seal => (2.0, 7),
+            Self::Petals => (2.0, 9),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -44,8 +62,9 @@ pub(crate) struct SurfaceConfig {
     pub playback: SurfacePlayback,
     pub blend_mode: BlendMode,
     pub radius: f32,
-    #[serde(default = "default_thickness")]
-    pub thickness: f32,
+    /// `None` is the shape's own default, as is `symmetry`'s.
+    #[serde(default)]
+    pub thickness: Option<f32>,
     #[serde(default = "one")]
     pub start_scale: f32,
     #[serde(default = "one")]
@@ -54,8 +73,11 @@ pub(crate) struct SurfaceConfig {
     pub rotation: f32,
     #[serde(default)]
     pub spin: f32,
+    /// Seconds a seal or petals take to move through one loop.
+    #[serde(default = "default_period")]
+    pub period: f32,
     #[serde(default)]
-    pub symmetry: u32,
+    pub symmetry: Option<u32>,
     #[serde(default)]
     pub fade_in: f32,
     /// `None` is all of a burst's life, and no fade for a continuous one.
@@ -72,8 +94,8 @@ pub(crate) struct SurfaceConfig {
     pub track: Option<EmitterTrack>,
 }
 
-fn default_thickness() -> f32 {
-    24.0
+fn default_period() -> f32 {
+    6.0
 }
 
 fn one() -> f32 {
@@ -97,11 +119,14 @@ impl SurfaceConfig {
             }
         };
         clamp(&mut self.radius, 0.0, MAX_SURFACE_RADIUS, 0.0, "radius");
-        clamp(&mut self.thickness, 0.0, MAX_SURFACE_RADIUS, default_thickness(), "thickness");
+        if let Some(thickness) = &mut self.thickness {
+            clamp(thickness, 0.0, MAX_SURFACE_RADIUS, 0.0, "thickness");
+        }
         clamp(&mut self.start_scale, 0.0, MAX_SURFACE_SCALE, 1.0, "startScale");
         clamp(&mut self.end_scale, 0.0, MAX_SURFACE_SCALE, 1.0, "endScale");
         clamp(&mut self.rotation, -MAX_SURFACE_ANGLE, MAX_SURFACE_ANGLE, 0.0, "rotation");
         clamp(&mut self.spin, -MAX_SURFACE_ANGLE, MAX_SURFACE_ANGLE, 0.0, "spin");
+        clamp(&mut self.period, MIN_SURFACE_PERIOD, seconds, default_period(), "period");
         clamp(&mut self.fade_in, 0.0, seconds, 0.0, "fadeIn");
         if let Some(fade_out) = &mut self.fade_out {
             clamp(fade_out, 0.0, seconds, 0.0, "fadeOut");
@@ -109,9 +134,15 @@ impl SurfaceConfig {
         if let Some(life) = &mut self.life {
             clamp(life, 0.0, seconds, 0.0, "life");
         }
-        if self.symmetry > MAX_SURFACE_SYMMETRY {
-            self.symmetry = MAX_SURFACE_SYMMETRY;
-            changed.push("symmetry");
+        // Two points make a line, not a star, and one petal is no flower.
+        let least = if self.surface == SurfaceShape::Ring || self.symmetry == Some(0) { 0 } else { 3 };
+        let least = if self.surface == SurfaceShape::Petals { 3 } else { least };
+        if let Some(symmetry) = &mut self.symmetry {
+            let fixed = (*symmetry).clamp(least, MAX_SURFACE_SYMMETRY);
+            if fixed != *symmetry {
+                *symmetry = fixed;
+                changed.push("symmetry");
+            }
         }
         Ok(changed)
     }
@@ -126,24 +157,25 @@ impl SurfaceConfig {
     }
 }
 
-/// A ring to draw, in logical pixels.
+/// A surface to draw, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(feature = "render"), allow(dead_code))]
-pub(crate) struct Ring {
+pub(crate) struct Figure {
+    pub shape: SurfaceShape,
     pub cx: f32,
     pub cy: f32,
-    /// Where the bright line is.
     pub radius: f32,
-    /// How far the glow trails inward from the line.
+    /// How far a ring's glow trails inward, or how wide a finer line glows.
     pub thickness: f32,
     pub alpha: f32,
-    /// How far the lobes are turned, in turns, 0..1.
+    /// How far it is turned, in turns, 0..1.
     pub turn: f32,
-    /// How many bright lobes the ring has; 0 is even all the way round.
+    /// Lobes of a ring (0 is even all the way round), points of a seal's
+    /// star (0 is no star), or petals.
     pub symmetry: u32,
-    /// The trailing glow.
+    /// Where a seal or petals are in their loop, 0..1.
+    pub phase: f32,
     pub primary: [f32; 3],
-    /// The line itself.
     pub secondary: [f32; 3],
 }
 
@@ -256,9 +288,8 @@ impl Surface {
         };
     }
 
-    /// The ring to draw now, or `None` when nothing would show.
-    pub fn ring(&self, opacity: f32) -> Option<Ring> {
-        let SurfaceShape::Ring = self.config.surface;
+    /// What to draw now, or `None` when nothing would show.
+    pub fn figure(&self, opacity: f32) -> Option<Figure> {
         let c = &self.config;
         let now = self.now?;
         let burst = c.playback == SurfacePlayback::Burst;
@@ -281,16 +312,19 @@ impl Surface {
             alpha *= ramp(span - now.age, fade_out);
         }
 
-        let turns = (c.rotation as f64 + c.spin as f64 * now.age) / 360.0;
+        let wrapped = |turns: f64| (turns - turns.floor()) as f32;
+        let (thickness, symmetry) = c.surface.defaults();
         let radius = c.radius * scale;
-        (alpha > 0.0 && radius > 0.0).then_some(Ring {
+        (alpha > 0.0 && radius > 0.0).then_some(Figure {
+            shape: c.surface,
             cx: now.x,
             cy: now.y,
             radius,
-            thickness: c.thickness * scale,
+            thickness: c.thickness.unwrap_or(thickness) * scale,
             alpha,
-            turn: (turns - turns.floor()) as f32,
-            symmetry: c.symmetry,
+            turn: wrapped((c.rotation as f64 + c.spin as f64 * now.age) / 360.0),
+            symmetry: c.symmetry.unwrap_or(symmetry),
+            phase: wrapped(now.age / c.period as f64),
             primary: self.primary,
             secondary: self.secondary,
         })
@@ -329,9 +363,9 @@ mod tests {
         }
     }
 
-    fn at(surface: &mut Surface, time: f32) -> Option<Ring> {
+    fn at(surface: &mut Surface, time: f32) -> Option<Figure> {
         surface.seek(time, 0);
-        surface.ring(1.0)
+        surface.figure(1.0)
     }
 
     const BURST: fn(Value) -> Value = |extra| {
@@ -355,11 +389,22 @@ mod tests {
     }
 
     #[test]
+    fn each_shape_has_its_own_defaults_and_loops_once_a_period() {
+        let figure = |extra: Value, time| at(&mut surface(extra, json!({})), time).unwrap();
+        for (shape, thickness, symmetry) in [("ring", 24.0, 0), ("seal", 2.0, 7), ("petals", 2.0, 9)] {
+            let plain = figure(json!({ "surface": shape, "thickness": null }), 1.5);
+            assert_eq!((plain.thickness, plain.symmetry, plain.phase), (thickness, symmetry, 0.25), "{shape}");
+        }
+        let phase = |time| figure(json!({ "surface": "seal", "period": 1.0 }), time).phase;
+        assert_eq!([0.0, 0.25, 1.0, 3.75].map(phase), [0.0, 0.25, 0.0, 0.75]);
+    }
+
+    #[test]
     fn a_delayed_ring_starts_late_and_still_ends_with_the_effect() {
         let mut ring = surface(json!({ "endScale": 3.0 }), json!({}));
         let mut at = |time: f32| {
             ring.seek(time, 60);
-            ring.ring(1.0)
+            ring.figure(1.0)
         };
         assert_eq!(at(0.99), None);
         assert_eq!(at(1.0).map(|ring| (ring.cx, ring.radius)), Some((20.0, 40.0)));
@@ -401,7 +446,7 @@ mod tests {
             let trigger = tenth as f32 / 10.0;
             let mut ring = surface_with_delay(trigger);
             ring.seek((tenth + 7) as f32 / 10.0, 42);
-            assert!(ring.ring(1.0).is_some(), "burst at {trigger} s, 0.7 s late");
+            assert!(ring.figure(1.0).is_some(), "burst at {trigger} s, 0.7 s late");
         }
     }
 
@@ -422,13 +467,13 @@ mod tests {
     fn a_continuous_ring_driven_live_waits_for_an_emitter_and_never_ends() {
         let mut ring = surface(json!({ "endScale": 3.0, "fadeOut": 1.0, "fadeIn": 0.1 }), json!({}));
         ring.advance(0.1);
-        assert_eq!(ring.ring(1.0), None);
+        assert_eq!(ring.figure(1.0), None);
         ring.set_emitter(10.0, 20.0);
         for _ in 0..100 {
             ring.advance(0.1);
         }
         ring.set_emitter(30.0, f32::NAN);
-        let now = ring.ring(0.5).unwrap();
+        let now = ring.figure(0.5).unwrap();
         assert_eq!((now.cx, now.cy, now.radius, now.alpha), (30.0, 0.0, 40.0, 0.5));
     }
 
@@ -441,14 +486,14 @@ mod tests {
         for _ in 0..4 {
             live.advance(0.0625);
         }
-        assert_eq!(live.ring(1.0), at(&mut baked, 1.25));
+        assert_eq!(live.figure(1.0), at(&mut baked, 1.25));
         // One stall counts as 0.1 s, as it does for particles.
         live.advance(9.0);
-        assert!(live.ring(1.0).is_some());
+        assert!(live.figure(1.0).is_some());
         for _ in 0..7 {
             live.advance(0.1);
         }
-        assert_eq!(live.ring(1.0), None);
+        assert_eq!(live.figure(1.0), None);
     }
 
     #[test]

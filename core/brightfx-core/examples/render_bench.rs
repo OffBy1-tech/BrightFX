@@ -67,6 +67,23 @@ fn layered(bloom: serde_json::Value, keep: impl Fn(&str) -> bool) -> AbiSimulati
     sim
 }
 
+/// One seal or flower of radius 250.
+fn figure(shape: &str) -> AbiSimulation {
+    let mut effect: serde_json::Value = serde_json::from_str(include_str!("layered_bench.json")).unwrap();
+    let mut layer = effect["layers"][0].clone();
+    for key in ["thickness", "symmetry"] {
+        layer.as_object_mut().unwrap().remove(key);
+    }
+    layer["surface"] = shape.into();
+    effect["layers"] = serde_json::json!([layer]);
+    let mut sim = AbiSimulation::new(7);
+    for envelope in [sim.set_config(&effect.to_string()), sim.set_viewport(1280, 800, 1.0)] {
+        assert!(envelope.contains("\"ok\":true") && envelope.contains("\"clamped\":[]"), "{envelope}");
+    }
+    sim.seek(1.5);
+    sim
+}
+
 /// Milliseconds per frame over `measured` renders after a warmup.
 fn ms_per_frame(sim: &mut AbiSimulation, mut frame: impl FnMut(&mut AbiSimulation)) -> f64 {
     let warmup = 10;
@@ -109,6 +126,9 @@ fn main() {
         println!("{name:<24} {:>6.2}", ms_per_frame(&mut sim, |sim| sim.render()));
     }
     println!("{:<24} {:>6.2}", "all five", ms_per_frame(&mut all, |sim| sim.render()));
+    for shape in ["seal", "petals"] {
+        println!("{:<24} {:>6.2}", format!("one {shape}, radius 250"), ms_per_frame(&mut figure(shape), |sim| sim.render()));
+    }
     for radius in [24, 100] {
         let mut sim = layered(serde_json::json!({ "strength": 0.8, "radius": radius }), |_| true);
         println!("{:<24} {:>6.2}", format!("with bloom, radius {radius}"), ms_per_frame(&mut sim, |sim| sim.render()));

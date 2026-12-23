@@ -320,7 +320,7 @@ func run() throws {
     // --- layers -----------------------------------------------------------------
     // The first is made of particles; the others are surfaces alone, and their
     // frames must match to the byte.
-    for (name, what) in [("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone"), ("ffi-bloom", "an effect with bloom")] {
+    for (name, what) in [("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone"), ("ffi-bloom", "an effect with bloom"), ("ffi-seal", "seals and petals")] {
         let layersExpected: LayersExpectation = try decode("\(name).expected.json")
         let layersBytes = [UInt8](try Data(contentsOf: fixtures.appendingPathComponent(layersExpected.rgbaFile)))
         guard layersExpected.nonzeroPixels > 500 else { throw Failure("layered fixture is vacuous") }

@@ -237,18 +237,23 @@ separate from a particle layer's own `glowBloom`.
 - Where there is more light than the layers' own alpha accounts for, alpha is
   raised to the brightest channel, so a halo shows over whatever the host
   puts behind the frame.
-- With bloom on, the renderer keeps a floating-point frame of 16 bytes a
-  pixel, about 33 MB at 1920x1080. It is allocated in `set_config` or
-  `set_viewport`, either of which returns an error if it cannot be. With
-  bloom off there is no such frame and nothing extra is done.
+- With bloom on, the renderer keeps working frames of 19 bytes a pixel, about
+  39 MB at 1920x1080. They are allocated in `set_config` or `set_viewport`,
+  either of which returns an error if they cannot be, and a resize briefly
+  holds the old and new ones together. With bloom off there are no such frames
+  and nothing extra is done.
 - Like surfaces, it uses no platform math; `ffi-bloom` holds every harness to
   the same bytes.
 
 ### Surfaces
 
-A surface is computed per pixel, with no particles. There is one so far,
-`ring`: a bright line with a glow trailing inward, for shockwaves, pulses,
-and halos.
+A surface is computed per pixel, with no particles. There are three:
+
+- `ring`: a bright line with a glow trailing inward, for shockwaves, pulses,
+  and halos.
+- `seal`: a magic circle, with a rim of tick marks, a band of small circles,
+  and a star that turns the other way.
+- `petals`: a flower of three rings of petals that sways and breathes.
 
 ```json
 {
@@ -260,18 +265,19 @@ and halos.
 
 | field | default | meaning |
 |---|---|---|
-| `surface` | required | `ring` |
+| `surface` | required | `ring`, `seal`, or `petals` |
 | `playback` | required | `continuous` or `burst` |
 | `blendMode` | required | as for particles |
-| `radius` | required | logical px from the emitter to the line |
-| `thickness` | 24 | logical px the glow trails inward; 0 is a bare line |
+| `radius` | required | logical px from the emitter to a ring's line, or to the edge |
+| `thickness` | 24, or 2 | logical px a ring's glow trails inward (0 is a bare line), or how wide the lines of a seal or petals glow, up to a fifth of the radius |
 | `startScale`, `endScale` | 1 | multiply `radius` and `thickness`, from start to end |
-| `symmetry` | 0 | bright lobes around the ring, up to 64; 0 is even all the way round |
-| `rotation`, `spin` | 0 | degrees, and degrees per second; they turn the lobes |
+| `symmetry` | 0, 7, or 9 | up to 64: a ring's bright lobes, where 0 is even all the way round; the points of a seal's star, 3 or more, or 0 for none; or the petals in each ring, 3 or more |
+| `rotation`, `spin` | 0 | degrees, and degrees per second; on a ring they turn the lobes |
+| `period` | 6 | seconds a seal or petals take to move through one loop, 0.1 or more; a ring has none |
 | `fadeIn` | 0 | seconds |
 | `fadeOut` | see below | seconds, ending at the end |
 | `life` | required for `burst` | seconds a burst lasts |
-| `primaryColor`, `secondaryColor` | required | the glow, and the line |
+| `primaryColor`, `secondaryColor` | required | a ring's glow and its line, or a shape's fainter and brightest parts |
 
 - `burst` starts over at each burst, the same ones that burst particles, and
   stays where it fired. The newest wins, so for rings that overlap use a
@@ -285,8 +291,8 @@ and halos.
 - A surface has no particles, so `particle_count` can be 0 with something to
   draw. Ask `has_content`. A host that draws its own sprites cannot show one.
 - Surfaces use no platform math (see `fmath.rs`), so a frame of surfaces
-  alone has the same bytes on every target. The `ffi-surface` fixture holds
-  every harness to that.
+  alone has the same bytes on every target. The `ffi-surface` and `ffi-seal`
+  fixtures hold every harness to that.
 
 ## Spin direction
 

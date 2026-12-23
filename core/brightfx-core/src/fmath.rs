@@ -17,6 +17,12 @@ pub(crate) fn cos_turns(x: f32) -> f32 {
     z * (1.0 + z2 * (-1.0 / 6.0 + z2 * (1.0 / 120.0 + z2 * (-1.0 / 5040.0 + z2 / 362_880.0))))
 }
 
+/// sin(TAU * x), as close.
+#[inline(always)]
+pub(crate) fn sin_turns(x: f32) -> f32 {
+    cos_turns(x - 0.25)
+}
+
 /// The angle of (x, y) in turns, -0.5..=0.5, within 2e-5. 0 at the origin.
 #[inline(always)]
 pub(crate) fn turns(y: f32, x: f32) -> f32 {

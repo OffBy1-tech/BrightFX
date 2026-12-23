@@ -132,23 +132,30 @@ export type ParticleLayer = LayerFields & {
 /** A shape drawn around the emitter, with no particles. */
 export type SurfaceLayer = LayerFields & {
   kind: "surface";
-  surface: "ring";
+  /** `ring` is a glowing line, `seal` a magic circle, `petals` a flower. */
+  surface: "ring" | "seal" | "petals";
   /** `continuous` follows the emitter for the whole effect. `burst` starts
    *  over at each burst, stays where it fired, and needs `life`. */
   playback: "continuous" | "burst";
   blendMode: "source-over" | "lighter" | "screen" | "color-dodge";
-  /** Logical px from the emitter to the bright line. */
+  /** Logical px from the emitter to a ring's line, or to the edge. */
   radius: number;
-  /** Logical px the glow trails inward from the line. Omitted means 24. */
+  /** Logical px a ring's glow trails inward, 24 if omitted, or how wide a
+   *  seal's or petals' lines glow, 2 if omitted. */
   thickness?: number;
   /** Multiply `radius` and `thickness`, from the start of the burst or
    *  effect to its end. Omitted means 1. */
   startScale?: number;
   endScale?: number;
-  /** Degrees, and degrees per second. Seen only with `symmetry`. */
+  /** Degrees, and degrees per second. A ring shows them only with
+   *  `symmetry`. */
   rotation?: number;
   spin?: number;
-  /** Bright lobes around the ring. Omitted or 0 is even all the way round. */
+  /** Seconds a seal or petals take to move through one loop. Omitted means
+   *  6. */
+  period?: number;
+  /** A ring's bright lobes (0 if omitted, for none), a seal's points (7, or 0
+   *  for no star), or petals in each ring (9). */
   symmetry?: number;
   /** Seconds. An omitted `fadeOut` is a burst's whole `life`, and no fade
    *  for a continuous surface. */
@@ -156,9 +163,9 @@ export type SurfaceLayer = LayerFields & {
   fadeOut?: number | null;
   /** Seconds a burst lasts. */
   life?: number | null;
-  /** The glow. */
+  /** A ring's glow, or a shape's fainter parts. */
   primaryColor: string;
-  /** The line. */
+  /** A ring's line, or a shape's brightest parts. */
   secondaryColor: string;
 } & Record<string, unknown>;
 

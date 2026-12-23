@@ -305,10 +305,11 @@ mod tests {
     use super::super::Renderer;
     use super::*;
     use crate::schema::BlendMode;
-    use crate::surface::Ring;
+    use crate::surface::{Figure, SurfaceShape};
 
     const BLOOM: Bloom = Bloom { strength: 1.0, radius: 16.0 };
-    const RING: Ring = Ring {
+    const RING: Figure = Figure {
+        shape: SurfaceShape::Ring,
         cx: 80.0,
         cy: 60.0,
         radius: 20.0,
@@ -316,6 +317,7 @@ mod tests {
         alpha: 1.0,
         turn: 0.1,
         symmetry: 3,
+        phase: 0.0,
         primary: [1.0, 0.2, 0.1],
         secondary: [1.0, 0.9, 0.8],
     };
@@ -328,10 +330,10 @@ mod tests {
         renderer
     }
 
-    fn draw(renderer: &mut Renderer, rings: &[(Ring, BlendMode)]) -> Vec<u8> {
+    fn draw(renderer: &mut Renderer, rings: &[(Figure, BlendMode)]) -> Vec<u8> {
         renderer.clear();
         for (ring, mode) in rings {
-            renderer.draw_ring(ring, *mode);
+            renderer.draw_figure(ring, *mode);
         }
         renderer.finish();
         renderer.frame().to_vec()
@@ -354,7 +356,7 @@ mod tests {
         // the second one draws.
         let mut used = renderer(Some(BLOOM));
         for (cx, cy) in [(20.0, 20.0), (150.0, 110.0), (80.0, 60.0), (-500.0, 0.0), (0.0, 121.0)] {
-            let rings = [(Ring { cx, cy, ..RING }, BlendMode::Lighter)];
+            let rings = [(Figure { cx, cy, ..RING }, BlendMode::Lighter)];
             assert_eq!(draw(&mut used, &rings), draw(&mut renderer(Some(BLOOM)), &rings), "at {cx}, {cy}");
         }
         assert_eq!(lit(&draw(&mut used, &[])), 0);
@@ -364,7 +366,7 @@ mod tests {
     fn processing_only_the_drawn_area_cuts_nothing_off() {
         // Two specks in the corners make the whole frame the drawn area.
         // They are too faint to change a pixel.
-        let speck = |cx, cy| (Ring { cx, cy, radius: 1.0, thickness: 1.0, alpha: 0.003, ..RING }, BlendMode::Lighter);
+        let speck = |cx, cy| (Figure { cx, cy, radius: 1.0, thickness: 1.0, alpha: 0.003, ..RING }, BlendMode::Lighter);
         for radius in [1.0, 16.0, 30.0] {
             let bloom = Some(Bloom { radius, ..BLOOM });
             let small = draw(&mut renderer(bloom), &[(RING, BlendMode::Lighter)]);
@@ -379,7 +381,7 @@ mod tests {
         let modes = [BlendMode::SourceOver, BlendMode::Lighter, BlendMode::Screen, BlendMode::ColorDodge];
         for below in modes {
             for above in modes {
-                let rings = [(RING, below), (RING, BlendMode::Lighter), (Ring { cx: 90.0, alpha: 0.7, ..RING }, above)];
+                let rings = [(RING, below), (RING, BlendMode::Lighter), (Figure { cx: 90.0, alpha: 0.7, ..RING }, above)];
                 let frame = draw(&mut renderer(Some(Bloom { strength: 2.0, ..BLOOM })), &rings);
                 assert!(frame.chunks(4).all(|px| px[..3].iter().all(|c| *c <= px[3])), "{above:?} over {below:?}");
             }
@@ -459,7 +461,7 @@ mod tests {
             let mut renderer = Renderer::new();
             renderer.set_viewport(width, height, 8.0).unwrap();
             renderer.set_bloom(Some(Bloom { strength: 2.0, radius: 100.0 })).unwrap();
-            draw(&mut renderer, &[(Ring { cx: 0.0, cy: 0.0, ..RING }, BlendMode::Screen)]);
+            draw(&mut renderer, &[(Figure { cx: 0.0, cy: 0.0, ..RING }, BlendMode::Screen)]);
         }
     }
 }
