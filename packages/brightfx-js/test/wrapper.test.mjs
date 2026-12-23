@@ -69,6 +69,25 @@ test("particleList() is the buffer as objects", () => {
   sim.dispose();
 });
 
+test("a layered effect reports its layers, and each particle its own", () => {
+  const expected = JSON.parse(read("ffi-layers.expected.json"));
+  const sim = engine.create(expected.seed);
+  assert.deepEqual([sim.layerCount(), sim.duration(), sim.hasContent()], [1, -1, false]);
+  assert.deepEqual(sim.setConfig(read("ffi-layers.config.json")), { ok: true, clamped: [], warnings: [] });
+  for (const t of expected.seekTimes) sim.seek(t);
+  assertBufferClose(sim.particles(), expected, "layers");
+  assert.deepEqual([sim.layerCount(), sim.duration(), sim.hasContent()], [expected.layers.length, expected.duration, true]);
+  const ranges = expected.layers.map((_, i) => ({ start: sim.layerParticleStart(i), count: sim.layerParticleCount(i) }));
+  assert.deepEqual(ranges, expected.layers);
+
+  // The middle layer is disabled, so the list goes from 0 straight to 2.
+  const list = sim.particleList();
+  const wanted = expected.layers.flatMap(({ count }, i) => Array(count).fill(i));
+  assert.ok(new Set(wanted).size > 1, "vacuous: one layer has every particle");
+  assert.deepEqual(list.map((p) => p.layer), wanted);
+  sim.dispose();
+});
+
 test("seek forward matches the recorded forward fixture", () => {
   const sim = engine.create(seekForward.seed);
   sim.setConfig(read("ffi-seek.config.json"));
@@ -134,6 +153,10 @@ test("generateCueTracks and fitTrack run through the wrapper", () => {
   const config = JSON.parse(read("ffi-seek.config.json"));
   const fitted = engine.fitTrack(config, [1920, 1080], [1080, 1920]);
   assert.equal(fitted.emitterTrack.keyframes[2].x, 120 * (1080 / 1920));
+  const layered = engine.fitTrack(JSON.parse(read("ffi-layers.config.json")), [160, 96], [320, 96]);
+  assert.equal(layered.schemaVersion, 6);
+  assert.equal(layered.emitterTrack.keyframes[1].x, 300);
+  assert.equal(layered.layers[2].track.keyframes[0].x, 240);
   assert.throws(() => engine.generateCueTracks({}), /invalid cue input/);
 });
 

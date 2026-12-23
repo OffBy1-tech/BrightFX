@@ -81,7 +81,7 @@ Sprite mode calls `render` once per particle instead:
 | `amount` | `number` | `1` | 0..1 opacity multiplier; at or below `0.02` the component renders nothing and skips the seek. |
 | `window` | `[number, number]` | — | Seconds; outside it nothing renders and no seek happens. Often optional — see [Empty frames](#empty-frames). |
 | `mode` | `"frame" \| "sprite"` | `"frame"` | `frame` blits the rasterized frame; `sprite` calls `render` per particle. May change from frame to frame; the switch reloads the simulation. |
-| `render` | `(particle, index) => ReactNode` | — | Required in sprite mode. |
+| `render` | `(particle, index, layerId) => ReactNode` | — | Required in sprite mode. `layerId` is the `id` of the particle's layer, `undefined` for an effect without layers. |
 | `wasmSrc` | `string` | `staticFile(DEFAULT_WASM_PATH)` | Overrides where the wasm is fetched from. |
 | `style` | `CSSProperties` | — | Merged onto the wrapping `AbsoluteFill`. |
 
@@ -104,7 +104,8 @@ past the center the same way.) A preset's margin assumes a glyph size it
 cannot see; `flight-arc`'s 120 covers rotating square glyphs up to about
 170 px. For larger glyphs, raise it, never lower it, and leave a `null`
 margin alone (that preset is not tuned for culling, and setting one turns it
-on):
+on). In a layered effect each layer has its own `cullMargin`; the helper
+below is for a flat one:
 
 ```tsx
 // At module scope (or in useMemo): a new object each frame would make
@@ -124,7 +125,7 @@ undo that. `cullMargin` is clamped to 0 through 10,000 logical px; NaN or
 
 ## Empty frames
 
-A frame with no particles costs a seek and nothing else: frame mode skips
+A frame with nothing to draw costs a seek and nothing else: frame mode skips
 rasterizing and drawing it, and neither mode renders any particle element
 (the wrapper carrying `style` and `amount` stays). For an effect with
 `spawnRateIdle` 0, quiet stretches between its cues are such frames, so it

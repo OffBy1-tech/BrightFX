@@ -18,6 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pkg = join(here, "..");
 const fixtures = join(pkg, "..", "..", "core", "fixtures");
 const config = JSON.parse(readFileSync(join(fixtures, "ffi-seek.config.json"), "utf8"));
+const layersConfig = JSON.parse(readFileSync(join(fixtures, "ffi-layers.config.json"), "utf8"));
 const shared = JSON.parse(readFileSync(join(here, "fixtures", "probe-effects.json"), "utf8"));
 const withTriggers = (triggers) => ({ ...config, emitterTrack: { ...config.emitterTrack, triggers } });
 const FRAME = 30;
@@ -191,8 +192,8 @@ function referenceSim(effect = config, frame = FRAME) {
 
 // How many pixels of `png` differ from the wrapper's own frame at `frame`,
 // compared in premultiplied space, outside the probe box.
-function differingFromReference(png, frame = FRAME) {
-  const sim = referenceSim(config, frame);
+function differingFromReference(png, frame = FRAME, effect = config) {
+  const sim = referenceSim(effect, frame);
   sim.render();
   const expected = sim.frame().data;
   sim.dispose();
@@ -241,6 +242,34 @@ test("sprite mode still has a glyph at every visible particle", async () => {
     );
   }
   sim.dispose();
+});
+
+test("a layered effect draws the wrapper's frame", async () => {
+  const differing = differingFromReference(await still("LayeredFrameTest"), FRAME, layersConfig);
+  assert.ok(differing <= DIFF_BUDGET, `${differing} pixels differ beyond tolerance`);
+});
+
+test("sprite mode tells render which layer a particle is in", async () => {
+  const png = await still("LayeredSpriteTest");
+  const sim = referenceSim(layersConfig);
+  const particles = sim.particleList().filter((p) => p.a > 0.3 && p.x >= 2 && p.x < W - 2 && p.y >= 2 && p.y < H - 2);
+  sim.dispose();
+  // Later particles are drawn over earlier ones, so check only those that
+  // no particle of another layer comes near.
+  const alone = particles.filter((p) =>
+    particles.every((q) => q.layer === p.layer || Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) > 6),
+  );
+  const { layers } = layersConfig;
+  for (const [index, channel] of [[0, 2], [2, 0]]) {
+    assert.equal(shared.layerColors[layers[index].id], channel === 2 ? "#0000ff" : "#ff0000");
+    const mine = alone.filter((p) => p.layer === index);
+    assert.ok(mine.length > 3, `vacuous: ${mine.length} particles of layer ${index} stand alone`);
+    for (const p of mine) {
+      const i = (Math.round(p.y) * W + Math.round(p.x)) * 4;
+      const rgba = png.data.subarray(i, i + 4);
+      assert.ok(rgba[3] > 50 && rgba[channel] > 200 && rgba[2 - channel] < 60, `layer ${index} at (${p.x}, ${p.y}) is rgba(${rgba})`);
+    }
+  }
 });
 
 test("frame mode skips rasterizing a frame with no particles and draws nothing", async () => {
