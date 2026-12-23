@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 6,
+  "id": "ffi-layers",
+  "name": "FFI Layers",
+  "category": "elemental",
+  "description": "Shared fixture for cross-target layer checks: a faded layer, a disabled one, and a delayed one on its own path",
+  "author": "Off By 1",
+  "icon": "fire",
+  "emitterTrack": {
+    "duration": 2.0,
+    "preroll": 0.5,
+    "keyframes": [
+      {
+        "time": -0.5,
+        "x": 10.0,
+        "y": 60.0
+      },
+      {
+        "time": 2.0,
+        "x": 150.0,
+        "y": 40.0
+      }
+    ],
+    "triggers": [
+      {
+        "time": -0.5,
+        "kind": "startContinuous"
+      },
+      {
+        "time": 1.0,
+        "kind": "burst"
+      }
+    ]
+  },
+  "layers": [
+    {
+      "kind": "particles",
+      "id": "haze",
+      "emitter": {
+        "spawnRateWhileActive": 2.0,
+        "spawnBurstSize": 20,
+        "spawnRateIdle": 0.0,
+        "emissionPattern": "trail",
+        "emissionAngle": 0.0,
+        "emissionSpread": 30.0,
+        "velocityInheritance": 0.5
+      },
+      "shape": "circle",
+      "blendMode": "source-over",
+      "glowBloom": true,
+      "glowRadius": 10.0,
+      "initialSpeedMin": 1.0,
+      "initialSpeedMax": 3.0,
+      "gravityX": 0.0,
+      "gravityY": 1.0,
+      "drag": 0.98,
+      "turbulence": 0.5,
+      "vortexAttraction": 0.0,
+      "rotationSpeedMin": 0.0,
+      "rotationSpeedMax": 2.0,
+      "lifetimeMin": 30.0,
+      "lifetimeMax": 60.0,
+      "startSize": 8.0,
+      "peakSize": 12.0,
+      "endSize": 0.0,
+      "sizeCurve": "grow-shrink",
+      "colorMode": "gradient-lifetime",
+      "primaryColor": "#3355ff",
+      "secondaryColor": "#88aaff",
+      "accentColor": "#ffffff",
+      "colorStops": null,
+      "rainbowSpeed": 0.0,
+      "startAlpha": 1.0,
+      "peakAlpha": 1.0,
+      "endAlpha": 0.0,
+      "soundOnSpawn": null,
+      "opacity": 0.5
+    },
+    {
+      "kind": "particles",
+      "id": "off",
+      "emitter": {
+        "spawnRateWhileActive": 3.0,
+        "spawnBurstSize": 20,
+        "spawnRateIdle": 0.0,
+        "emissionPattern": "trail",
+        "emissionAngle": 0.0,
+        "emissionSpread": 30.0,
+        "velocityInheritance": 0.5
+      },
+      "shape": "circle",
+      "blendMode": "lighter",
+      "glowBloom": true,
+      "glowRadius": 10.0,
+      "initialSpeedMin": 1.0,
+      "initialSpeedMax": 3.0,
+      "gravityX": 0.0,
+      "gravityY": 1.0,
+      "drag": 0.98,
+      "turbulence": 0.5,
+      "vortexAttraction": 0.0,
+      "rotationSpeedMin": 0.0,
+      "rotationSpeedMax": 2.0,
+      "lifetimeMin": 30.0,
+      "lifetimeMax": 60.0,
+      "startSize": 4.0,
+      "peakSize": 6.0,
+      "endSize": 0.0,
+      "sizeCurve": "grow-shrink",
+      "colorMode": "gradient-lifetime",
+      "primaryColor": "#ff6600",
+      "secondaryColor": "#ffcc00",
+      "accentColor": "#ffffff",
+      "colorStops": null,
+      "rainbowSpeed": 0.0,
+      "startAlpha": 1.0,
+      "peakAlpha": 1.0,
+      "endAlpha": 0.0,
+      "soundOnSpawn": null,
+      "enabled": false
+    },
+    {
+      "kind": "particles",
+      "id": "sparks",
+      "emitter": {
+        "spawnRateWhileActive": 1.0,
+        "spawnBurstSize": 12,
+        "spawnRateIdle": 0.0,
+        "emissionPattern": "trail",
+        "emissionAngle": 0.0,
+        "emissionSpread": 30.0,
+        "velocityInheritance": 0.5
+      },
+      "shape": "diamond",
+      "blendMode": "lighter",
+      "glowBloom": true,
+      "glowRadius": 10.0,
+      "initialSpeedMin": 1.0,
+      "initialSpeedMax": 3.0,
+      "gravityX": 0.0,
+      "gravityY": 1.0,
+      "drag": 0.98,
+      "turbulence": 0.5,
+      "vortexAttraction": 0.0,
+      "rotationSpeedMin": 0.0,
+      "rotationSpeedMax": 2.0,
+      "lifetimeMin": 30.0,
+      "lifetimeMax": 60.0,
+      "startSize": 4.0,
+      "peakSize": 6.0,
+      "endSize": 0.0,
+      "sizeCurve": "grow-shrink",
+      "colorMode": "gradient-lifetime",
+      "primaryColor": "#ff6600",
+      "secondaryColor": "#ffcc00",
+      "accentColor": "#ffffff",
+      "colorStops": null,
+      "rainbowSpeed": 0.0,
+      "startAlpha": 1.0,
+      "peakAlpha": 1.0,
+      "endAlpha": 0.0,
+      "soundOnSpawn": null,
+      "delay": 0.25,
+      "offsetX": 10.0,
+      "offsetY": -10.0,
+      "seedKey": 7,
+      "track": {
+        "keyframes": [
+          {
+            "time": 0.0,
+            "x": 120.0,
+            "y": 70.0
+          },
+          {
+            "time": 1.5,
+            "x": 40.0,
+            "y": 30.0
+          }
+        ],
+        "triggers": [
+          {
+            "time": 0.0,
+            "kind": "startContinuous"
+          },
+          {
+            "time": 0.75,
+            "kind": "burst"
+          }
+        ]
+      }
+    }
+  ]
+}

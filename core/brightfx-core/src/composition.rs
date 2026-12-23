@@ -176,6 +176,27 @@ impl Composition {
         self.buffer.len()
     }
 
+    /// Layers in the effect, disabled ones included.
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// Where layer `index`'s particles are in the buffer. Empty for a
+    /// layer that does not exist.
+    pub fn layer_range(&self, index: usize) -> Range<usize> {
+        self.layers.get(index).map_or(0..0, |layer| layer.range.clone())
+    }
+
+    /// The effect's track duration in seconds, capped as `seek` caps it.
+    pub fn duration(&self) -> Option<f32> {
+        self.duration
+    }
+
+    /// Whether any layer has something to draw right now.
+    pub fn has_content(&self) -> bool {
+        !self.buffer.is_empty()
+    }
+
     pub fn config_name(&self) -> &str {
         &self.name
     }

@@ -136,6 +136,55 @@ const float *bfx_buffer_ptr(const struct BfxSimulation *sim);
 uint32_t bfx_particle_count(const struct BfxSimulation *sim);
 
 /**
+ * Layers in the current effect, disabled ones included, so an index here is
+ * an index into the config's `layers`. 1 for a config without layers, 0 for
+ * a NULL handle.
+ *
+ * # Safety
+ * `sim` must be a valid handle or NULL.
+ */
+uint32_t bfx_layer_count(const struct BfxSimulation *sim);
+
+/**
+ * Index of layer `index`'s first particle in the buffer: its floats begin at
+ * `bfx_layer_particle_start() * bfx_particle_floats()`. Layers are back to
+ * back in order. 0 for a layer that does not exist or a NULL handle.
+ * Re-read it whenever `bfx_particle_count` must be re-read.
+ *
+ * # Safety
+ * `sim` must be a valid handle or NULL.
+ */
+uint32_t bfx_layer_particle_start(const struct BfxSimulation *sim, uint32_t index);
+
+/**
+ * How many particles layer `index` has in the buffer. 0 for a layer that is
+ * disabled, still in its delay, or does not exist, and for a NULL handle.
+ *
+ * # Safety
+ * `sim` must be a valid handle or NULL.
+ */
+uint32_t bfx_layer_particle_count(const struct BfxSimulation *sim, uint32_t index);
+
+/**
+ * The effect's `emitterTrack` duration in seconds, after clamping, or -1
+ * when it has no track (`bfx_seek` does nothing) or the handle is NULL.
+ *
+ * # Safety
+ * `sim` must be a valid handle or NULL.
+ */
+float bfx_duration(const struct BfxSimulation *sim);
+
+/**
+ * Whether `bfx_render` has anything to draw. A host that skips empty frames
+ * should ask this rather than compare `bfx_particle_count` to 0: not every
+ * kind of layer will be made of particles. `false` for a NULL handle.
+ *
+ * # Safety
+ * `sim` must be a valid handle or NULL.
+ */
+bool bfx_has_content(const struct BfxSimulation *sim);
+
+/**
  * Floats per particle in the buffer. Hosts derive their stride from this
  * rather than hardcoding it.
  */

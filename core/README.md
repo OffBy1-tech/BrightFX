@@ -37,9 +37,15 @@ read particle_count() * particle_floats() floats at buffer_ptr()
 // scrubbing (requires an emitterTrack in the config)
 seek(time)                           // baked mode; forward seeks step from the last seek; runs emitterTrack.preroll before t=0
 
+// layers (schema version 6; an older config is one layer)
+layer_count()                                     // disabled layers included
+layer_particle_start(i), layer_particle_count(i)  // layer i's particles within the buffer
+duration()                                        // the emitterTrack's seconds, or -1 without one
+
 // drawing
 set_viewport(width, height, scale) -> envelope    // device pixels, and pixels per logical unit
 set_bounds(width, height) -> envelope             // logical px, for hosts that draw their own sprites
+has_content()                                     // whether render() has anything to draw
 render()
 read frame_len() bytes at frame_ptr()             // premultiplied RGBA8, stride width * 4
 ```
@@ -121,6 +127,12 @@ guards simulation drift; the fixtures guard boundary drift.
   built. Each harness reproduces it, then seeks the same handle on to
   0.5 s and requires that to be bit-identical to a fresh seek, which is
   the forward path leaving the pre-roll.
+- `fixtures/ffi-layers.*`: a version 6 effect with a faded layer, a disabled
+  one, and a delayed one on its own path, driven through `seek`. One replay
+  checks the particle buffer, each layer's range in it, and the drawn frame.
+  Regenerate with
+  `BRIGHTFX_REGENERATE=1 cargo test -p brightfx-core --test layers_fixture`
+  and look at the diff.
 - `fixtures/tracks-cues.*`: the lyric-cue generator's input and recorded
   jobs. Rust records; the Node harness runs the same input through the
   wasm build and requires the identical bytes, which is what keeps one

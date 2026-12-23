@@ -49,6 +49,29 @@ struct FrameExpectation: Decodable {
     let rgbaFile: String
 }
 
+struct LayerRange: Decodable, Equatable {
+    let start: UInt32
+    let count: UInt32
+}
+
+struct LayersExpectation: Decodable {
+    let seed: UInt64
+    let seekTimes: [Float]
+    let particleFloats: UInt32
+    let tolerance: Float
+    let duration: Float
+    let layers: [LayerRange]
+    let particleCount: UInt32
+    let buffer: [Float]
+    let width: UInt32
+    let height: UInt32
+    let scale: Float
+    let channelTolerance: Int
+    let maxDifferingPixels: Int
+    let nonzeroPixels: Int
+    let rgbaFile: String
+}
+
 /// A failed check. Thrown rather than calling C's `exit(1)` at the point of
 /// failure so that the `defer` blocks in `run()` release every simulation on
 /// the way out: `exit` does not unwind Swift's defer stack, and a harness
@@ -139,6 +162,37 @@ func assertMatchesFreshSeek(
     try applyConfig(fresh, configJson, "fresh-seek config")
     bfx_seek(fresh, time)
     try assertBufferMatches(fresh, count: count, stride: stride, buffer: floats, tolerance: 0)
+}
+
+/// Sets the viewport and fails unless it was accepted.
+func applyViewport(_ sim: OpaquePointer, _ width: UInt32, _ height: UInt32, _ scale: Float) throws {
+    let envelope = try takeEnvelope(bfx_set_viewport(sim, width, height, scale), "bfx_set_viewport")
+    guard envelope.contains("\"ok\":true") else { throw Failure("viewport rejected: \(envelope)") }
+}
+
+/// Compares the live frame against a recorded one: at most
+/// `maxDifferingPixels` may be off by more than `channelTolerance`.
+func assertFrameMatches(
+    _ sim: OpaquePointer, width: UInt32, height: UInt32, bytes: [UInt8], channelTolerance: Int, maxDifferingPixels: Int
+) throws {
+    guard bfx_frame_width(sim) == width, bfx_frame_height(sim) == height else {
+        throw Failure("frame dimensions diverged")
+    }
+    guard let base = bfx_frame_ptr(sim) else { throw Failure("bfx_frame_ptr returned NULL") }
+    let length = Int(bfx_frame_len(sim))
+    guard length == bytes.count else { throw Failure("frame length diverged: \(length) vs \(bytes.count)") }
+    let actual = UnsafeBufferPointer(start: base, count: length)
+
+    var differing = 0
+    for px in stride(from: 0, to: length, by: 4) {
+        for c in 0..<4 where abs(Int(actual[px + c]) - Int(bytes[px + c])) > channelTolerance {
+            differing += 1
+            break
+        }
+    }
+    guard differing <= maxDifferingPixels else {
+        throw Failure("\(differing) pixels drifted beyond \(channelTolerance) per channel")
+    }
 }
 
 func run() throws {
@@ -253,32 +307,49 @@ func run() throws {
     defer { bfx_simulation_free(frameSim) }
     try applyConfig(frameSim, frameConfigJson, "frame config")
 
-    let viewportEnvelope = try takeEnvelope(
-        bfx_set_viewport(frameSim, frameExpected.width, frameExpected.height, frameExpected.scale), "bfx_set_viewport")
-    guard viewportEnvelope.contains("\"ok\":true") else { throw Failure("viewport rejected: \(viewportEnvelope)") }
+    try applyViewport(frameSim, frameExpected.width, frameExpected.height, frameExpected.scale)
 
     drive(frameSim, frames: frameExpected.emitterFrames, burstFrame: frameExpected.burstFrame, dt: frameExpected.dt)
     bfx_render(frameSim)
 
-    guard bfx_frame_width(frameSim) == frameExpected.width, bfx_frame_height(frameSim) == frameExpected.height else {
-        throw Failure("frame dimensions diverged")
-    }
-    guard let frameBase = bfx_frame_ptr(frameSim) else { throw Failure("bfx_frame_ptr returned NULL") }
-    let frameLen = Int(bfx_frame_len(frameSim))
-    guard frameLen == frameBytes.count else { throw Failure("frame length diverged: \(frameLen) vs \(frameBytes.count)") }
-    let actualFrame = UnsafeBufferPointer(start: frameBase, count: frameLen)
-
-    var differing = 0
-    for px in stride(from: 0, to: frameLen, by: 4) {
-        for c in 0..<4 where abs(Int(actualFrame[px + c]) - Int(frameBytes[px + c])) > frameExpected.channelTolerance {
-            differing += 1
-            break
-        }
-    }
-    guard differing <= frameExpected.maxDifferingPixels else {
-        throw Failure("\(differing) pixels drifted beyond \(frameExpected.channelTolerance) per channel")
-    }
+    try assertFrameMatches(
+        frameSim, width: frameExpected.width, height: frameExpected.height, bytes: frameBytes,
+        channelTolerance: frameExpected.channelTolerance, maxDifferingPixels: frameExpected.maxDifferingPixels)
     print("  ok  the render protocol reproduces the Rust frame")
+
+    // --- layers -----------------------------------------------------------------
+    let layersExpected: LayersExpectation = try decode("ffi-layers.expected.json")
+    let layersBytes = [UInt8](try Data(contentsOf: fixtures.appendingPathComponent(layersExpected.rgbaFile)))
+    guard layersExpected.nonzeroPixels > 500 else { throw Failure("layered fixture is vacuous") }
+
+    guard let layersSim = bfx_simulation_new(layersExpected.seed) else { throw Failure("bfx_simulation_new returned NULL") }
+    defer { bfx_simulation_free(layersSim) }
+    guard bfx_layer_count(layersSim) == 1, bfx_duration(layersSim) == -1, !bfx_has_content(layersSim) else {
+        throw Failure("the default config is not one empty layer with no track")
+    }
+    try applyConfig(layersSim, try text("ffi-layers.config.json"), "layered config")
+    try applyViewport(layersSim, layersExpected.width, layersExpected.height, layersExpected.scale)
+    for time in layersExpected.seekTimes { bfx_seek(layersSim, time) }
+    try assertBufferMatches(
+        layersSim, count: layersExpected.particleCount, stride: layersExpected.particleFloats,
+        buffer: layersExpected.buffer, tolerance: layersExpected.tolerance)
+
+    let ranges = (0..<bfx_layer_count(layersSim)).map {
+        LayerRange(start: bfx_layer_particle_start(layersSim, $0), count: bfx_layer_particle_count(layersSim, $0))
+    }
+    guard ranges == layersExpected.layers else { throw Failure("layer ranges diverged: \(ranges)") }
+    guard bfx_layer_particle_count(layersSim, UInt32(ranges.count)) == 0 else {
+        throw Failure("a layer that does not exist has particles")
+    }
+    guard bfx_duration(layersSim) == layersExpected.duration, bfx_has_content(layersSim) else {
+        throw Failure("duration or has_content diverged")
+    }
+
+    bfx_render(layersSim)
+    try assertFrameMatches(
+        layersSim, width: layersExpected.width, height: layersExpected.height, bytes: layersBytes,
+        channelTolerance: layersExpected.channelTolerance, maxDifferingPixels: layersExpected.maxDifferingPixels)
+    print("  ok  a layered effect reproduces the Rust buffer, layer ranges, and frame")
 
     // --- culling and warnings ---------------------------------------------------
     // No viewport here (sprite mode): bfx_set_bounds is the only way to give
@@ -335,6 +406,11 @@ func run() throws {
     // --- null tolerance -------------------------------------------------------
     guard bfx_particle_count(nil) == 0, bfx_buffer_ptr(nil) == nil else {
         throw Failure("null handle was not tolerated")
+    }
+    guard bfx_layer_count(nil) == 0, bfx_layer_particle_start(nil, 0) == 0, bfx_layer_particle_count(nil, 0) == 0,
+        bfx_duration(nil) == -1, !bfx_has_content(nil)
+    else {
+        throw Failure("null handle was not tolerated by the layer calls")
     }
     bfx_advance(nil, 0.016)
     bfx_seek(nil, 1.0)

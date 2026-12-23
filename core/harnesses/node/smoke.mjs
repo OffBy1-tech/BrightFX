@@ -58,6 +58,10 @@ const seekForwardExpected = JSON.parse(
 const prerollConfigJson = readFileSync(join(fixtures, "ffi-preroll.config.json"), "utf8");
 const prerollExpected = JSON.parse(readFileSync(join(fixtures, "ffi-preroll.expected.json"), "utf8"));
 
+const layersConfigJson = readFileSync(join(fixtures, "ffi-layers.config.json"), "utf8");
+const layersExpected = JSON.parse(readFileSync(join(fixtures, "ffi-layers.expected.json"), "utf8"));
+const layersBytes = new Uint8Array(readFileSync(join(fixtures, layersExpected.rgbaFile)));
+
 const cueInputJson = readFileSync(join(fixtures, "tracks-cues.input.json"), "utf8");
 const cueExpectedText = readFileSync(join(fixtures, "tracks-cues.expected.json"), "utf8");
 
@@ -69,6 +73,29 @@ function test(name, fn) {
 function assertBufferMatches(sim, expected) {
   assert.equal(sim.particleCount(), expected.particleCount, "particle count diverged");
   assertBufferClose(readBuffer(sim, mod), expected);
+}
+
+// Compares the live frame against a recorded one, within the tolerances
+// recorded beside it.
+function assertFrameMatches(sim, expected, bytes) {
+  assert.equal(sim.frameWidth(), expected.width);
+  assert.equal(sim.frameHeight(), expected.height);
+  const actual = readFrame(sim, mod);
+  assert.equal(actual.length, bytes.length, "frame length diverged");
+
+  let differing = 0;
+  for (let i = 0; i < actual.length; i += 4) {
+    for (let c = 0; c < 4; c++) {
+      if (Math.abs(actual[i + c] - bytes[i + c]) > expected.channelTolerance) {
+        differing++;
+        break;
+      }
+    }
+  }
+  assert.ok(
+    differing <= expected.maxDifferingPixels,
+    `${differing} pixels drifted beyond ${expected.channelTolerance} per channel`,
+  );
 }
 
 test("stride matches the Rust constant", () => {
@@ -244,24 +271,32 @@ test("the render protocol reproduces the Rust frame", () => {
   drive(sim, frameExpected);
   sim.render();
 
-  assert.equal(sim.frameWidth(), frameExpected.width);
-  assert.equal(sim.frameHeight(), frameExpected.height);
-  const actual = readFrame(sim, mod);
-  assert.equal(actual.length, frameBytes.length, "frame length diverged");
+  assertFrameMatches(sim, frameExpected, frameBytes);
+  sim.free();
+});
 
-  let differing = 0;
-  for (let i = 0; i < actual.length; i += 4) {
-    for (let c = 0; c < 4; c++) {
-      if (Math.abs(actual[i + c] - frameBytes[i + c]) > frameExpected.channelTolerance) {
-        differing++;
-        break;
-      }
-    }
-  }
-  assert.ok(
-    differing <= frameExpected.maxDifferingPixels,
-    `${differing} pixels drifted beyond ${frameExpected.channelTolerance} per channel`,
-  );
+test("a layered effect reproduces the Rust buffer, layer ranges, and frame", () => {
+  assert.ok(layersExpected.nonzeroPixels > 500, "layered fixture is vacuous");
+  const sim = new mod.BrightFx(BigInt(layersExpected.seed));
+  assert.equal(sim.layerCount(), 1, "the default config is one layer");
+  assert.equal(sim.duration(), -1, "the default config has no track");
+  assert.equal(sim.hasContent(), false);
+
+  applyConfig(sim, layersConfigJson);
+  unwrap(sim.setViewport(layersExpected.width, layersExpected.height, layersExpected.scale), "viewport");
+  for (const time of layersExpected.seekTimes) sim.seek(time);
+  assertBufferMatches(sim, layersExpected);
+  const layers = Array.from({ length: sim.layerCount() }, (_, i) => ({
+    start: sim.layerParticleStart(i),
+    count: sim.layerParticleCount(i),
+  }));
+  assert.deepEqual(layers, layersExpected.layers);
+  assert.equal(sim.layerParticleCount(layers.length), 0, "a layer that does not exist has particles");
+  assert.equal(sim.duration(), layersExpected.duration);
+  assert.equal(sim.hasContent(), true);
+
+  sim.render();
+  assertFrameMatches(sim, layersExpected, layersBytes);
   sim.free();
 });
 

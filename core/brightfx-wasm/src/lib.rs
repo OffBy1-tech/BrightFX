@@ -77,6 +77,42 @@ impl BrightFx {
         self.inner.particle_count()
     }
 
+    /// Layers in the current effect, disabled ones included, so an index
+    /// here is an index into the config's `layers`. 1 without layers.
+    #[wasm_bindgen(js_name = layerCount)]
+    pub fn layer_count(&self) -> u32 {
+        self.inner.layer_count()
+    }
+
+    /// Index of layer `index`'s first particle in the buffer: its floats
+    /// begin at `layerParticleStart(index) * particleFloats()`. Layers are
+    /// back to back in order. 0 for a layer that does not exist.
+    #[wasm_bindgen(js_name = layerParticleStart)]
+    pub fn layer_particle_start(&self, index: u32) -> u32 {
+        self.inner.layer_particle_start(index)
+    }
+
+    /// How many particles layer `index` has in the buffer. 0 for a layer
+    /// that is disabled, still in its delay, or does not exist.
+    #[wasm_bindgen(js_name = layerParticleCount)]
+    pub fn layer_particle_count(&self, index: u32) -> u32 {
+        self.inner.layer_particle_count(index)
+    }
+
+    /// The effect's `emitterTrack` duration in seconds, after clamping, or
+    /// -1 when it has no track and `seek` does nothing.
+    pub fn duration(&self) -> f32 {
+        self.inner.duration()
+    }
+
+    /// Whether `render` has anything to draw. Ask this, not
+    /// `particleCount() === 0`, before skipping a frame: not every kind of
+    /// layer will be made of particles.
+    #[wasm_bindgen(js_name = hasContent)]
+    pub fn has_content(&self) -> bool {
+        self.inner.has_content()
+    }
+
     /// Allocates the frame. Returns the JSON envelope as a string, like
     /// `setConfig`. This allocates, so it can grow linear memory and detach
     /// existing views; rebuild them through `readFrame` / `readBuffer`.

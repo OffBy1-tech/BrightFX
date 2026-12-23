@@ -180,6 +180,75 @@ pub unsafe extern "C" fn bfx_particle_count(sim: *const BfxSimulation) -> u32 {
     }
 }
 
+/// Layers in the current effect, disabled ones included, so an index here is
+/// an index into the config's `layers`. 1 for a config without layers, 0 for
+/// a NULL handle.
+///
+/// # Safety
+/// `sim` must be a valid handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn bfx_layer_count(sim: *const BfxSimulation) -> u32 {
+    match sim.as_ref() {
+        Some(sim) => sim.inner.layer_count(),
+        None => 0,
+    }
+}
+
+/// Index of layer `index`'s first particle in the buffer: its floats begin at
+/// `bfx_layer_particle_start() * bfx_particle_floats()`. Layers are back to
+/// back in order. 0 for a layer that does not exist or a NULL handle.
+/// Re-read it whenever `bfx_particle_count` must be re-read.
+///
+/// # Safety
+/// `sim` must be a valid handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn bfx_layer_particle_start(sim: *const BfxSimulation, index: u32) -> u32 {
+    match sim.as_ref() {
+        Some(sim) => sim.inner.layer_particle_start(index),
+        None => 0,
+    }
+}
+
+/// How many particles layer `index` has in the buffer. 0 for a layer that is
+/// disabled, still in its delay, or does not exist, and for a NULL handle.
+///
+/// # Safety
+/// `sim` must be a valid handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn bfx_layer_particle_count(sim: *const BfxSimulation, index: u32) -> u32 {
+    match sim.as_ref() {
+        Some(sim) => sim.inner.layer_particle_count(index),
+        None => 0,
+    }
+}
+
+/// The effect's `emitterTrack` duration in seconds, after clamping, or -1
+/// when it has no track (`bfx_seek` does nothing) or the handle is NULL.
+///
+/// # Safety
+/// `sim` must be a valid handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn bfx_duration(sim: *const BfxSimulation) -> f32 {
+    match sim.as_ref() {
+        Some(sim) => sim.inner.duration(),
+        None => -1.0,
+    }
+}
+
+/// Whether `bfx_render` has anything to draw. A host that skips empty frames
+/// should ask this rather than compare `bfx_particle_count` to 0: not every
+/// kind of layer will be made of particles. `false` for a NULL handle.
+///
+/// # Safety
+/// `sim` must be a valid handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn bfx_has_content(sim: *const BfxSimulation) -> bool {
+    match sim.as_ref() {
+        Some(sim) => sim.inner.has_content(),
+        None => false,
+    }
+}
+
 /// Floats per particle in the buffer. Hosts derive their stride from this
 /// rather than hardcoding it.
 #[no_mangle]
@@ -408,6 +477,23 @@ mod tests {
         assert_eq!(envelope["ok"], true);
         assert_eq!(unsafe { bfx_particle_count(sim) }, 0);
         unsafe { bfx_simulation_free(sim) };
+    }
+
+    #[test]
+    fn the_layer_calls_read_a_handle_and_tolerate_null() {
+        let null = std::ptr::null();
+        unsafe {
+            assert_eq!((bfx_layer_count(null), bfx_layer_particle_start(null, 0), bfx_layer_particle_count(null, 0)), (0, 0, 0));
+            assert_eq!((bfx_duration(null), bfx_has_content(null)), (-1.0, false));
+
+            let sim = bfx_simulation_new(1);
+            assert_eq!((bfx_layer_count(sim), bfx_duration(sim), bfx_has_content(sim)), (1, -1.0, false));
+            bfx_set_emitter(sim, 0.0, 0.0, 0.0, 0.0, true);
+            bfx_advance(sim, 0.1);
+            assert!(bfx_has_content(sim));
+            assert_eq!((bfx_layer_particle_start(sim, 0), bfx_layer_particle_count(sim, 0)), (0, bfx_particle_count(sim)));
+            bfx_simulation_free(sim);
+        }
     }
 
     #[test]
