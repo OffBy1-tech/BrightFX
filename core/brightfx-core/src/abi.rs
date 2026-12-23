@@ -97,6 +97,14 @@ pub fn parse_config_value(mut value: serde_json::Value) -> Result<ParticleFxConf
     serde_json::from_value(value).map_err(|error| format!("invalid config: {error}"))
 }
 
+/// Checks a config of any version `set_config` accepts, layered ones
+/// included, without typing it as one `ParticleFxConfig`. The error is the
+/// one `set_config` would report. For a caller that edits the document
+/// itself, like `brightfx-tracks`' `fit_track_json`.
+pub fn check_config_value(value: &serde_json::Value) -> Result<(), String> {
+    parse_effect(value.clone()).map(drop)
+}
+
 /// `{"ok":false,"error":"..."}`
 ///
 /// Public because the FFI wrappers need it for their own boundary errors
@@ -707,6 +715,19 @@ mod tests {
         assert!(sim.has_content() && sim.layer_particle_count(0) > 0);
         sim.poisoned = true;
         assert_eq!((sim.layer_count(), sim.layer_particle_count(0), sim.duration(), sim.has_content()), (0, 0, -1.0, false));
+    }
+
+    #[test]
+    fn check_config_value_agrees_with_set_config() {
+        use crate::effect::testing::{flat, layer, layered};
+        let twice = layered(vec![layer("a", serde_json::json!({})), layer("a", serde_json::json!({}))]);
+        for value in [flat(), layered(vec![]), twice, serde_json::json!({ "schemaVersion": 7 }), serde_json::json!([])] {
+            let envelope = parse(&AbiSimulation::new(1).set_config(&value.to_string()));
+            match check_config_value(&value) {
+                Ok(()) => assert_eq!(envelope["ok"], true, "{envelope}"),
+                Err(message) => assert_eq!(envelope["error"], message),
+            }
+        }
     }
 
     #[test]
