@@ -2,7 +2,8 @@
 //! is a version 6 effect with a faded particle layer, a disabled one, and a
 //! delayed one on its own path. `ffi-surface` is rings alone, and its frame
 //! must match to the byte: surfaces use no platform math. `ffi-bloom` is a
-//! ring of each blend mode under bloom, held to the same.
+//! ring of each blend mode under bloom, and `ffi-seal` is seals and petals,
+//! both held to the same.
 //!
 //! One replay covers both halves: the particle buffer with each layer's
 //! range in it, and the frame those layers draw. The Node, Swift, and C#
@@ -40,6 +41,7 @@ const LAYERS: Fixture = Fixture {
 };
 const SURFACE: Fixture = Fixture { name: "ffi-surface", channel_tolerance: 0, max_differing_pixels: 0 };
 const BLOOM: Fixture = Fixture { name: "ffi-bloom", channel_tolerance: 0, max_differing_pixels: 0 };
+const SEAL: Fixture = Fixture { name: "ffi-seal", channel_tolerance: 0, max_differing_pixels: 0 };
 
 fn run_protocol(fixture: &Fixture) -> AbiSimulation {
     let config = std::fs::read_to_string(fixtures_dir().join(format!("{}.config.json", fixture.name))).unwrap();
@@ -98,6 +100,11 @@ fn the_surface_fixture_matches_the_recorded_expectation() {
 #[test]
 fn the_bloom_fixture_matches_the_recorded_expectation() {
     assert_matches_the_recording(&BLOOM);
+}
+
+#[test]
+fn the_seal_fixture_matches_the_recorded_expectation() {
+    assert_matches_the_recording(&SEAL);
 }
 
 fn assert_matches_the_recording(fixture: &Fixture) {
@@ -163,6 +170,18 @@ fn the_surface_fixture_is_not_vacuous() {
     for index in [0, 1, 3] {
         let changed = pixels_changed_by(&SURFACE, |effect| effect["layers"][index]["enabled"] = json!(false));
         assert!(changed > 200, "layer {index} changes only {changed} pixels");
+    }
+}
+
+#[test]
+fn the_seal_fixture_is_not_vacuous() {
+    for index in 0..4 {
+        let changed = pixels_changed_by(&SEAL, |effect| effect["layers"][index]["enabled"] = json!(false));
+        assert!(changed > 200, "layer {index} changes only {changed} pixels");
+        if index != 2 {
+            let changed = pixels_changed_by(&SEAL, |effect| effect["layers"][index]["period"] = json!(1.7));
+            assert!(changed > 50, "layer {index}'s period changes only {changed} pixels");
+        }
     }
 }
 

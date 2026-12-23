@@ -136,7 +136,8 @@ guards simulation drift; the fixtures guard boundary drift.
 - `fixtures/ffi-surface.*`: the same replay for an effect of surfaces alone,
   with bursts, delays, and a layer on its own path. It has no particles, and
   its frame must match to the byte. `fixtures/ffi-bloom.*` is a ring of each
-  blend mode under `bloom`, held to the same. Recorded by the same test.
+  blend mode under `bloom`, and `fixtures/ffi-seal.*` is seals and petals, both
+  held to the same. Recorded by the same test.
 - `fixtures/tracks-cues.*`: the lyric-cue generator's input and recorded
   jobs. Rust records; the Node harness runs the same input through the
   wasm build and requires the identical bytes, which is what keeps one

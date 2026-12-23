@@ -379,7 +379,7 @@ internal static class Program
 
         // The first is made of particles; the others are surfaces alone, and their
         // frames must match to the byte.
-        foreach (var (name, what) in new[] { ("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone"), ("ffi-bloom", "an effect with bloom") })
+        foreach (var (name, what) in new[] { ("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone"), ("ffi-bloom", "an effect with bloom"), ("ffi-seal", "seals and petals") })
         {
             string layersConfigJson = File.ReadAllText(Path.Combine(fixtures, $"{name}.config.json"));
             LayersExpectation layersExpected = JsonSerializer.Deserialize<LayersExpectation>(

@@ -427,7 +427,7 @@ mod tests {
         let parsed = parse(layered(vec![layer("dust", json!({})), ring("halo", json!({ "offsetX": 5.0, "thickness": 7.0 }))]));
         assert_eq!((parsed.clamped, parsed.warnings), (vec![], vec![]));
         let halo = surface(&parsed.effect.layers[1]);
-        assert_eq!((halo.radius, halo.thickness, halo.start_scale, halo.end_scale), (40.0, 7.0, 1.0, 1.0));
+        assert_eq!((halo.radius, halo.thickness, halo.start_scale, halo.end_scale), (40.0, Some(7.0), 1.0, 1.0));
         // The effect's track, moved by the offset, like a particle layer's.
         assert_eq!(halo.track.as_ref().unwrap().keyframes[0].x, 25.0);
     }
@@ -436,10 +436,10 @@ mod tests {
     fn surface_fields_clamp_with_the_layers_path() {
         let wild = json!({
             "playback": "burst", "life": 1e9, "radius": -1.0, "thickness": 1e9, "startScale": -1.0, "endScale": 1e9,
-            "rotation": 1e9, "spin": -1e9, "symmetry": 1000, "fadeIn": -1.0, "fadeOut": 1e9,
+            "rotation": 1e9, "spin": -1e9, "symmetry": 1000, "period": 0.0, "fadeIn": -1.0, "fadeOut": 1e9,
         });
         let parsed = parse(layered(vec![ring("a", wild)]));
-        let fields = ["radius", "thickness", "startScale", "endScale", "rotation", "spin", "fadeIn", "fadeOut", "life", "symmetry"];
+        let fields = ["radius", "thickness", "startScale", "endScale", "rotation", "spin", "period", "fadeIn", "fadeOut", "life", "symmetry"];
         assert_eq!(parsed.clamped, fields.map(|field| format!("layers[0].{field}")));
         assert_eq!(surface(&parsed.effect.layers[0]).radius, 0.0);
     }
@@ -462,6 +462,21 @@ mod tests {
         let mut effect = layered(vec![]);
         effect["bloom"] = json!({ "strength": 1.0 });
         assert!(parse_effect(effect).unwrap_err().contains("missing field `radius`"));
+    }
+
+    #[test]
+    fn symmetry_is_held_to_what_each_shape_can_draw() {
+        let symmetry = |shape: &str, value: Value| {
+            let mut surface = ring("a", json!({ "symmetry": value }));
+            surface["surface"] = shape.into();
+            let parsed = parse(layered(vec![surface]));
+            let LayerBody::Surface(config) = &parsed.effect.layers[0].body else { panic!("not a surface") };
+            (config.symmetry, parsed.clamped.len())
+        };
+        assert_eq!([0, 1, 64, 65].map(|n| symmetry("ring", json!(n))), [(Some(0), 0), (Some(1), 0), (Some(64), 0), (Some(64), 1)]);
+        assert_eq!([0, 1, 3, 65].map(|n| symmetry("seal", json!(n))), [(Some(0), 0), (Some(3), 1), (Some(3), 0), (Some(64), 1)]);
+        assert_eq!([0, 1, 3, 65].map(|n| symmetry("petals", json!(n))), [(Some(3), 1), (Some(3), 1), (Some(3), 0), (Some(64), 1)]);
+        assert_eq!(symmetry("seal", Value::Null), (None, 0));
     }
 
     #[test]

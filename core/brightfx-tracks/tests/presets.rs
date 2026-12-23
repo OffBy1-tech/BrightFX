@@ -19,9 +19,10 @@
 use brightfx_core::abi::AbiSimulation;
 use brightfx_core::render::glow_blur_logical;
 use brightfx_core::{ParticleFxConfig, Simulation, MAX_EMITTER_TRACK_DURATION, PLAYBACK_STEP};
+use brightfx_tracks::json::fit_track_json;
 use brightfx_tracks::fit_track;
 use brightfx_test_support::{fixtures_dir, regenerating};
-use brightfx_tracks::presets::{library, render_json, FRAME_H, FRAME_W, PRESET_PREROLL};
+use brightfx_tracks::presets::{documents, layered_library, library, FRAME_H, FRAME_W, PRESET_PREROLL};
 use std::path::PathBuf;
 
 /// The renderer's `MIN_SCALE`. Anything smaller is clamped back up to it.
@@ -67,7 +68,7 @@ fn golden_dir() -> PathBuf {
 
 #[test]
 fn committed_json_matches_the_generator() {
-    for (name, config) in library() {
+    for (name, json) in documents() {
         let path = presets_dir().join(format!("{name}.brightfx.json"));
         let on_disk = std::fs::read_to_string(&path).unwrap_or_else(|_| {
             panic!(
@@ -75,7 +76,7 @@ fn committed_json_matches_the_generator() {
                 path.display()
             )
         });
-        assert_eq!(on_disk, render_json(&config), "{name} is stale -- rerun gen_presets");
+        assert_eq!(on_disk, json, "{name} is stale -- rerun gen_presets");
     }
 }
 
@@ -84,7 +85,7 @@ fn committed_json_matches_the_generator() {
 /// preset the library no longer names. Catch that direction too.
 #[test]
 fn presets_dir_has_no_files_the_library_no_longer_names() {
-    let names: std::collections::BTreeSet<&str> = library().iter().map(|(name, _)| *name).collect();
+    let names: std::collections::BTreeSet<&str> = documents().into_iter().map(|(name, _)| name).collect();
     let on_disk: std::collections::BTreeSet<String> = std::fs::read_dir(presets_dir())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -101,7 +102,7 @@ fn presets_dir_has_no_files_the_library_no_longer_names() {
 /// should take its `.rgba` fixture with it, not leave it to rot.
 #[test]
 fn golden_dir_has_no_files_the_library_no_longer_names() {
-    let names: std::collections::BTreeSet<&str> = library().iter().map(|(name, _)| *name).collect();
+    let names: std::collections::BTreeSet<&str> = documents().into_iter().map(|(name, _)| name).collect();
     let on_disk: std::collections::BTreeSet<String> = std::fs::read_dir(golden_dir())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -116,7 +117,7 @@ fn golden_dir_has_no_files_the_library_no_longer_names() {
 
 #[test]
 fn every_preset_loads_unclamped_and_emits() {
-    for (name, _) in library() {
+    for (name, _) in documents() {
         let json = std::fs::read_to_string(presets_dir().join(format!("{name}.brightfx.json"))).unwrap();
         let mut sim = AbiSimulation::new(7);
         let envelope: serde_json::Value = serde_json::from_str(&sim.set_config(&json)).unwrap();
@@ -162,13 +163,48 @@ fn every_preset_survives_the_fit_to_the_delivery_frame() {
     }
 }
 
+/// The layered presets' share of what the flat ones are held to: room in
+/// each layer's pool, the same at t=0 as later, and nothing cut off by
+/// either delivery frame.
+#[test]
+fn every_layered_preset_is_steady_and_fits_both_frames() {
+    for (name, effect) in layered_library() {
+        let fitted = fit_track_json(&effect.to_string(), FRAME_W, FRAME_H, FRAME_H, FRAME_W);
+        let fitted: serde_json::Value = serde_json::from_str(&fitted).unwrap();
+        assert_eq!(fitted["ok"], true, "{name}: {}", fitted["error"]);
+        for (config, w, h) in [(&effect, FRAME_W, FRAME_H), (&fitted["config"], FRAME_H, FRAME_W)] {
+            let mut sim = AbiSimulation::new(7);
+            sim.set_config(&config.to_string());
+            sim.set_viewport((w * RENDER_SCALE) as u32, (h * RENDER_SCALE) as u32, RENDER_SCALE);
+            let mut early = Vec::new();
+            for time in [0.0, STEADY_TIME, 300.0] {
+                sim.seek(time);
+                let layers = config["layers"].as_array().unwrap();
+                for (i, layer) in layers.iter().enumerate().filter(|(_, layer)| layer["kind"] == "particles") {
+                    let count = sim.layer_particle_count(i as u32) as f32;
+                    assert!(count > 0.0 && count <= MAX_PARTICLES as f32 * (1.0 - POOL_HEADROOM), "{name}: {count} in {}", layer["id"]);
+                    if time == 0.0 {
+                        early.push((i, count));
+                    }
+                    let (_, first) = early.iter().find(|(at, _)| *at == i).unwrap();
+                    assert!((count - first).abs() <= first * 0.3, "{name}: {} goes from {first} to {count}", layer["id"]);
+                }
+            }
+            for layer in config["layers"].as_array().unwrap().iter().filter(|layer| layer["kind"] == "surface") {
+                let radius = layer["radius"].as_f64().unwrap() as f32;
+                assert!(radius * 1.1 < w.min(h) / 2.0, "{name}: {} is cut off at {w}x{h}", layer["id"]);
+            }
+        }
+    }
+}
+
 /// The authored frame at `RENDER_SCALE`, box-filtered down to the golden
 /// size. Averaging keeps a sub-pixel wobble in one particle from tripping
 /// the per-pixel tolerance while a real change still moves whole blocks.
-fn render_golden(config: &brightfx_core::ParticleFxConfig) -> Vec<u8> {
+fn render_golden(config: &str) -> Vec<u8> {
     let mut sim = AbiSimulation::new(7);
     let envelope: serde_json::Value =
-        serde_json::from_str(&sim.set_config(&serde_json::to_string(config).unwrap())).unwrap();
+        serde_json::from_str(&sim.set_config(config)).unwrap();
     assert_eq!(envelope["ok"], true);
     let envelope: serde_json::Value = serde_json::from_str(&sim.set_viewport(RENDER_W, RENDER_H, RENDER_SCALE)).unwrap();
     assert_eq!(envelope["ok"], true);
@@ -199,8 +235,8 @@ fn render_golden(config: &brightfx_core::ParticleFxConfig) -> Vec<u8> {
 fn golden_frames_match() {
     std::fs::create_dir_all(golden_dir()).unwrap();
     let regenerate = regenerating();
-    for (name, config) in library() {
-        let frame = render_golden(&config);
+    for (name, json) in documents() {
+        let frame = render_golden(&json);
         let path = golden_dir().join(format!("{name}.rgba"));
         let painted = frame.chunks(4).filter(|px| px[3] != 0).count();
         assert!(painted > 50, "{name}: golden frame is vacuous ({painted} painted pixels)");

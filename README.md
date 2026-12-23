@@ -123,8 +123,8 @@ position every frame.
 - Packages: `brightfx-js` and `brightfx-remotion` under `packages/`, with
   a still-image test proving the component adds nothing to the core's
   frame.
-- Presets: seven effects under `presets/`, generated from code, each with
-  a golden frame.
+- Presets: eight effects under `presets/`, generated from code, each with
+  a golden frame. `moon-seal` is the first with layers.
 
 **Not built yet**
 
