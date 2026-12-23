@@ -377,9 +377,9 @@ internal static class Program
             frameSim.Ptr, frameExpected.Width, frameExpected.Height, frameBytes, frameExpected.ChannelTolerance, frameExpected.MaxDifferingPixels);
         Console.WriteLine("  ok  the render protocol reproduces the Rust frame");
 
-        // The first is made of particles; the second is surfaces alone, and its
-        // frame must match to the byte.
-        foreach (var (name, what) in new[] { ("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone") })
+        // The first is made of particles; the others are surfaces alone, and their
+        // frames must match to the byte.
+        foreach (var (name, what) in new[] { ("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone"), ("ffi-bloom", "an effect with bloom") })
         {
             string layersConfigJson = File.ReadAllText(Path.Combine(fixtures, $"{name}.config.json"));
             LayersExpectation layersExpected = JsonSerializer.Deserialize<LayersExpectation>(

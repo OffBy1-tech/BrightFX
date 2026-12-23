@@ -2,12 +2,14 @@
 //! Everything here is `fmath` and plain arithmetic, so a frame of surfaces
 //! alone has the same bytes on every target.
 
-use super::blend::{self, Blender};
-use super::{Renderer, Viewport, BYTES_PER_PIXEL};
+use super::blend::{self, Blender, Pixel};
+use super::{on_target, tile_bounds, Renderer, Viewport};
 use crate::fmath::{cos_turns, turns};
 use crate::schema::BlendMode;
 use crate::surface::Ring;
 
+/// The line's least half-width, in device pixels.
+const LINE_FLOOR: f32 = 1.25;
 /// How far light spills outside the line, as a fraction of `thickness`.
 const HALO: f32 = 0.45;
 
@@ -23,16 +25,17 @@ impl Renderer {
     /// viewport is set.
     pub(crate) fn draw_ring(&mut self, ring: &Ring, mode: BlendMode) {
         let Some(vp) = self.viewport else { return };
-        let (pixels, _) = self.frame.as_chunks_mut::<BYTES_PER_PIXEL>();
-        blend::dispatch_blend!(mode, B => ring_rows::<B>(pixels, vp, ring));
+        let reach = ring.radius + ring.thickness.max(LINE_FLOOR);
+        let Some(area) = tile_bounds(&vp, ring.cx * vp.scale, ring.cy * vp.scale, reach * vp.scale + 2.0) else { return };
+        on_target!(self, area, pixels => blend::dispatch_blend!(mode, B => ring_rows::<B, _>(pixels, vp, ring)));
     }
 }
 
-fn ring_rows<B: Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]], vp: Viewport, ring: &Ring) {
+fn ring_rows<B: Blender, P: Pixel>(pixels: &mut [P], vp: Viewport, ring: &Ring) {
     let s = vp.scale;
     let (cx, cy, radius, tail) = (ring.cx * s, ring.cy * s, ring.radius * s, ring.thickness * s);
     // The line is a fraction of the glow, but never thinner than a pixel.
-    let line = (tail * 0.16).max(1.25);
+    let line = (tail * 0.16).max(LINE_FLOOR);
     let halo = (tail * HALO).max(line);
     let tail = tail.max(line);
     let (inner, outer) = ((radius - tail).max(0.0), radius + halo);
@@ -50,17 +53,17 @@ fn ring_rows<B: Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]], vp: Viewport, rin
         let (hole_left, hole_right) = (clip((cx - hole).ceil()).max(left), clip((cx + hole).floor()).min(right));
         let row = &mut pixels[y * width..][..width];
         if hole_left < hole_right {
-            ring_span::<B>(&mut row[left..hole_left], left as f32 + 0.5 - cx, dy, [radius, tail, line, halo], ring);
-            ring_span::<B>(&mut row[hole_right..right], hole_right as f32 + 0.5 - cx, dy, [radius, tail, line, halo], ring);
+            ring_span::<B, P>(&mut row[left..hole_left], left as f32 + 0.5 - cx, dy, [radius, tail, line, halo], ring);
+            ring_span::<B, P>(&mut row[hole_right..right], hole_right as f32 + 0.5 - cx, dy, [radius, tail, line, halo], ring);
         } else if left < right {
-            ring_span::<B>(&mut row[left..right], left as f32 + 0.5 - cx, dy, [radius, tail, line, halo], ring);
+            ring_span::<B, P>(&mut row[left..right], left as f32 + 0.5 - cx, dy, [radius, tail, line, halo], ring);
         }
     }
 }
 
 /// Its own function so one long loop nest is not compiled as a whole.
 #[inline(never)]
-fn ring_span<B: Blender>(row: &mut [[u8; BYTES_PER_PIXEL]], dx0: f32, dy: f32, [radius, tail, line, halo]: [f32; 4], ring: &Ring) {
+fn ring_span<B: Blender, P: Pixel>(row: &mut [P], dx0: f32, dy: f32, [radius, tail, line, halo]: [f32; 4], ring: &Ring) {
     let lobes = ring.symmetry as f32;
     for (i, pixel) in row.iter_mut().enumerate() {
         let dx = dx0 + i as f32;
@@ -77,7 +80,7 @@ fn ring_span<B: Blender>(row: &mut [[u8; BYTES_PER_PIXEL]], dx0: f32, dy: f32, [
             continue;
         }
         let mix = |c: usize| (ring.primary[c] + (ring.secondary[c] - ring.primary[c]) * hot) * k;
-        blend::composite_pixel::<B>([mix(0), mix(1), mix(2), k], pixel);
+        P::composite::<B>([mix(0), mix(1), mix(2), k], pixel);
     }
 }
 
@@ -155,7 +158,7 @@ mod tests {
                 let shape = [radius, thickness.max(line), line, halo];
                 // `dx` is stepped from the row's first pixel, so a clipped
                 // row starts elsewhere and can round differently.
-                ring_span::<blend::Lighter>(row, 0.5 - cx, y as f32 + 0.5 - cy, shape, &ring);
+                ring_span::<blend::Lighter, _>(row, 0.5 - cx, y as f32 + 0.5 - cy, shape, &ring);
             }
             let worst = clipped.frame().iter().zip(whole.as_flattened()).map(|(a, b)| a.abs_diff(*b)).max();
             assert!(whole.iter().any(|px| px[3] > 0) && worst <= Some(1), "off by {worst:?} at {cx}, {cy}");

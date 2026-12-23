@@ -1,0 +1,38 @@
+{
+  "buffer": [],
+  "channelTolerance": 0,
+  "duration": 2.0,
+  "height": 96,
+  "layers": [
+    {
+      "count": 0,
+      "start": 0
+    },
+    {
+      "count": 0,
+      "start": 0
+    },
+    {
+      "count": 0,
+      "start": 0
+    },
+    {
+      "count": 0,
+      "start": 0
+    }
+  ],
+  "maxDifferingPixels": 0,
+  "nonzeroPixels": 10791,
+  "particleCount": 0,
+  "particleFloats": 8,
+  "rgbaFile": "ffi-bloom.expected.rgba",
+  "scale": 1.0,
+  "seed": 42,
+  "seekTimes": [
+    1.5,
+    0.20000000298023224,
+    1.25
+  ],
+  "tolerance": 0.0020000000949949026,
+  "width": 160
+}

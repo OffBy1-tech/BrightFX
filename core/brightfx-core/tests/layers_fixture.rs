@@ -1,7 +1,8 @@
 //! Generates and verifies the cross-target layered fixtures. `ffi-layers`
 //! is a version 6 effect with a faded particle layer, a disabled one, and a
 //! delayed one on its own path. `ffi-surface` is rings alone, and its frame
-//! must match to the byte: surfaces use no platform math.
+//! must match to the byte: surfaces use no platform math. `ffi-bloom` is a
+//! ring of each blend mode under bloom, held to the same.
 //!
 //! One replay covers both halves: the particle buffer with each layer's
 //! range in it, and the frame those layers draw. The Node, Swift, and C#
@@ -38,6 +39,7 @@ const LAYERS: Fixture = Fixture {
     max_differing_pixels: 76,
 };
 const SURFACE: Fixture = Fixture { name: "ffi-surface", channel_tolerance: 0, max_differing_pixels: 0 };
+const BLOOM: Fixture = Fixture { name: "ffi-bloom", channel_tolerance: 0, max_differing_pixels: 0 };
 
 fn run_protocol(fixture: &Fixture) -> AbiSimulation {
     let config = std::fs::read_to_string(fixtures_dir().join(format!("{}.config.json", fixture.name))).unwrap();
@@ -93,6 +95,11 @@ fn the_surface_fixture_matches_the_recorded_expectation() {
     assert_matches_the_recording(&SURFACE);
 }
 
+#[test]
+fn the_bloom_fixture_matches_the_recorded_expectation() {
+    assert_matches_the_recording(&BLOOM);
+}
+
 fn assert_matches_the_recording(fixture: &Fixture) {
     let sim = run_protocol(fixture);
     let rgba_path = fixtures_dir().join(format!("{}.expected.rgba", fixture.name));
@@ -135,21 +142,38 @@ fn the_layered_fixture_is_not_vacuous() {
     assert!(nonzero_pixels(sim.frame_slice()) > 500, "too little drawn");
 }
 
+/// How many pixels change when `edit` is made to the fixture's config.
+fn pixels_changed_by(fixture: &Fixture, edit: impl Fn(&mut Value)) -> usize {
+    let config = std::fs::read_to_string(fixtures_dir().join(format!("{}.config.json", fixture.name))).unwrap();
+    let mut effect: Value = serde_json::from_str(&config).unwrap();
+    edit(&mut effect);
+    let mut sim = AbiSimulation::new(SEED);
+    sim.set_config(&effect.to_string());
+    sim.set_viewport(WIDTH, HEIGHT, SCALE);
+    sim.seek(SEEK_TIMES[2]);
+    sim.render();
+    sim.frame_slice().chunks(4).zip(run_protocol(fixture).frame_slice().chunks(4)).filter(|(a, b)| a != b).count()
+}
+
 #[test]
 fn the_surface_fixture_is_not_vacuous() {
-    let config = std::fs::read_to_string(fixtures_dir().join("ffi-surface.config.json")).unwrap();
-    let all = run_protocol(&SURFACE);
-    assert_eq!((all.layer_count(), all.particle_count(), all.has_content()), (4, 0, true));
+    let sim = run_protocol(&SURFACE);
+    assert_eq!((sim.layer_count(), sim.particle_count(), sim.has_content()), (4, 0, true));
     // Every layer but the disabled one changes the frame.
     for index in [0, 1, 3] {
-        let mut effect: Value = serde_json::from_str(&config).unwrap();
-        effect["layers"][index]["enabled"] = json!(false);
-        let mut sim = AbiSimulation::new(SEED);
-        sim.set_config(&effect.to_string());
-        sim.set_viewport(WIDTH, HEIGHT, SCALE);
-        sim.seek(SEEK_TIMES[2]);
-        sim.render();
-        let changed = sim.frame_slice().chunks(4).zip(all.frame_slice().chunks(4)).filter(|(a, b)| a != b).count();
+        let changed = pixels_changed_by(&SURFACE, |effect| effect["layers"][index]["enabled"] = json!(false));
         assert!(changed > 200, "layer {index} changes only {changed} pixels");
     }
+}
+
+#[test]
+fn the_bloom_fixture_is_not_vacuous() {
+    for index in 0..4 {
+        let changed = pixels_changed_by(&BLOOM, |effect| effect["layers"][index]["enabled"] = json!(false));
+        assert!(changed > 200, "layer {index} changes only {changed} pixels");
+    }
+    let changed = pixels_changed_by(&BLOOM, |effect| effect["bloom"] = Value::Null);
+    assert!(changed > 5000, "bloom changes only {changed} pixels");
+    let off = |effect: &mut Value| effect["bloom"]["strength"] = json!(0.0);
+    assert!(pixels_changed_by(&BLOOM, off) == changed, "a strength of 0 is not the same as no bloom");
 }

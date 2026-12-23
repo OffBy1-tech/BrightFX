@@ -26,6 +26,21 @@ pub const MAX_LAYERS: usize = 8;
 /// Bound on `offsetX` and `offsetY`, in logical px. A sanity limit.
 pub const MAX_LAYER_OFFSET: f32 = 100_000.0;
 
+/// Upper bound on `bloom.strength`.
+pub const MAX_BLOOM_STRENGTH: f32 = 2.0;
+/// Bounds on `bloom.radius`, in logical px.
+pub const MIN_BLOOM_RADIUS: f32 = 1.0;
+pub const MAX_BLOOM_RADIUS: f32 = 100.0;
+
+/// Light spread across the whole frame, over every layer at once.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub(crate) struct Bloom {
+    /// How much of the blurred light is added back.
+    pub strength: f32,
+    /// How far the light spreads, in logical px.
+    pub radius: f32,
+}
+
 /// The metadata a flat body requires, which a layer takes from its effect.
 const METADATA: [&str; 6] = ["id", "name", "category", "description", "author", "icon"];
 
@@ -34,6 +49,8 @@ pub(crate) struct Effect {
     pub name: String,
     /// The capped track duration. `None` when nothing can be sought.
     pub duration: Option<f32>,
+    /// `None` when off, which is also what a `strength` of 0 means.
+    pub bloom: Option<Bloom>,
     /// Back to front.
     pub layers: Vec<LayerSpec>,
 }
@@ -75,6 +92,7 @@ impl Effect {
         Self {
             name: config.name.clone(),
             duration: config.emitter_track.as_ref().map(|track| track.duration),
+            bloom: None,
             layers: vec![LayerSpec {
                 id: String::new(),
                 enabled: true,
@@ -110,6 +128,8 @@ struct EffectBody {
     name: String,
     #[serde(default)]
     emitter_track: Option<EmitterTrack>,
+    #[serde(default)]
+    bloom: Option<Bloom>,
     layers: Vec<Value>,
 }
 
@@ -169,6 +189,17 @@ fn parse_layered(value: Value) -> Result<Parsed, String> {
         clamped.extend(track.clamp_to_bounds().into_iter().map(String::from));
     }
 
+    if let Some(bloom) = body.bloom.as_mut() {
+        let strength = clamp_or_default(bloom.strength, 0.0, MAX_BLOOM_STRENGTH, 0.0);
+        let radius = clamp_or_default(bloom.radius, MIN_BLOOM_RADIUS, MAX_BLOOM_RADIUS, MIN_BLOOM_RADIUS);
+        for (value, fixed, name) in [(&mut bloom.strength, strength, "bloom.strength"), (&mut bloom.radius, radius, "bloom.radius")] {
+            if fixed.to_bits() != value.to_bits() {
+                *value = fixed;
+                clamped.push(name.into());
+            }
+        }
+    }
+
     let mut layers: Vec<LayerSpec> = Vec::with_capacity(body.layers.len());
     for (index, layer) in body.layers.into_iter().enumerate() {
         let at = format!("layers[{index}]");
@@ -180,7 +211,12 @@ fn parse_layered(value: Value) -> Result<Parsed, String> {
         layers.push(spec);
     }
 
-    let effect = Effect { name: body.name, duration: body.emitter_track.map(|track| track.duration), layers };
+    let effect = Effect {
+        name: body.name,
+        duration: body.emitter_track.map(|track| track.duration),
+        bloom: body.bloom.filter(|bloom| bloom.strength > 0.0),
+        layers,
+    };
     Ok(Parsed { effect, clamped, warnings })
 }
 
@@ -406,6 +442,26 @@ mod tests {
         let fields = ["radius", "thickness", "startScale", "endScale", "rotation", "spin", "fadeIn", "fadeOut", "life", "symmetry"];
         assert_eq!(parsed.clamped, fields.map(|field| format!("layers[0].{field}")));
         assert_eq!(surface(&parsed.effect.layers[0]).radius, 0.0);
+    }
+
+    #[test]
+    fn bloom_is_optional_and_clamped_and_off_at_zero() {
+        let bloom = |value: Value| {
+            let mut effect = layered(vec![]);
+            effect["bloom"] = value;
+            let parsed = parse(effect);
+            (parsed.effect.bloom, parsed.clamped)
+        };
+        assert_eq!(bloom(Value::Null), (None, vec![]));
+        assert_eq!(bloom(json!({ "strength": 0.0, "radius": 10.0 })), (None, vec![]));
+        assert_eq!(bloom(json!({ "strength": 0.5, "radius": 10.0 })), (Some(Bloom { strength: 0.5, radius: 10.0 }), vec![]));
+        assert_eq!(
+            bloom(json!({ "strength": 9.0, "radius": 0.0 })),
+            (Some(Bloom { strength: 2.0, radius: 1.0 }), vec!["bloom.strength".into(), "bloom.radius".into()])
+        );
+        let mut effect = layered(vec![]);
+        effect["bloom"] = json!({ "strength": 1.0 });
+        assert!(parse_effect(effect).unwrap_err().contains("missing field `radius`"));
     }
 
     #[test]

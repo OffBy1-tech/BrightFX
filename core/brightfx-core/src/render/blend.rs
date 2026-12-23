@@ -54,12 +54,49 @@ pub(crate) fn blend(mode: BlendMode, s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
 /// particle.
 pub(crate) trait Blender {
     fn blend(s: [f32; 4], d: [f32; 4]) -> [f32; 4];
+
+    /// `blend` onto light that may be brighter than 1. Light under the
+    /// source is blended as 1, which is what the modes are defined for, and
+    /// what it had above that is covered by the source's alpha.
+    #[inline(always)]
+    fn blend_light(s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
+        let mut out = Self::blend(s, d.map(|v| v.min(1.0)));
+        for i in 0..3 {
+            out[i] += (d[i] - 1.0).max(0.0) * (1.0 - s[3]);
+        }
+        out
+    }
+}
+
+/// A pixel of a frame layers can draw on.
+pub(crate) trait Pixel {
+    fn composite<B: Blender>(src: [f32; 4], dst: &mut Self);
+}
+
+impl Pixel for [u8; 4] {
+    #[inline(always)]
+    fn composite<B: Blender>(src: [f32; 4], dst: &mut Self) {
+        composite_pixel::<B>(src, dst);
+    }
 }
 
 pub(crate) struct SourceOver;
 pub(crate) struct Lighter;
 pub(crate) struct Screen;
 pub(crate) struct ColorDodge;
+
+impl Blender for Lighter {
+    #[inline(always)]
+    fn blend(s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
+        blend(BlendMode::Lighter, s, d)
+    }
+
+    /// Adds without a cap: bright overlaps are what bloom spreads.
+    #[inline(always)]
+    fn blend_light(s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
+        [s[0] + d[0], s[1] + d[1], s[2] + d[2], (s[3] + d[3]).min(1.0)]
+    }
+}
 
 macro_rules! blender {
     ($name:ident, $mode:expr) => {
@@ -72,7 +109,6 @@ macro_rules! blender {
     };
 }
 blender!(SourceOver, BlendMode::SourceOver);
-blender!(Lighter, BlendMode::Lighter);
 blender!(Screen, BlendMode::Screen);
 blender!(ColorDodge, BlendMode::ColorDodge);
 
