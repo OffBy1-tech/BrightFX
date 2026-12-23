@@ -22,6 +22,29 @@ pub fn emitter_cull_margin(excursion: f32, turbulence: f32) -> f32 {
     excursion + SPAWN_JITTER + SWAY_PER_TURBULENCE * turbulence
 }
 
+/// The x and y ratios from one frame to another, or why a dimension is bad.
+pub(crate) fn scale(from: (f32, f32), to: (f32, f32)) -> Result<(f32, f32), String> {
+    for (name, value) in [("from.width", from.0), ("from.height", from.1), ("to.width", to.0), ("to.height", to.1)] {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(format!("{name} must be a positive finite number, got {value}"));
+        }
+    }
+    Ok((to.0 / from.0, to.1 / from.1))
+}
+
+/// `margin`, raised if an emitter visiting `path` leaves `frame` by more
+/// than it covers. The path's points are its extremes: the emitter moves in
+/// straight lines between them.
+pub(crate) fn covering_margin(
+    margin: f32,
+    turbulence: f32,
+    path: impl Iterator<Item = (f32, f32)>,
+    frame: (f32, f32),
+) -> f32 {
+    let excursion = path.map(|(x, y)| (-x).max(x - frame.0).max(-y).max(y - frame.1)).fold(0.0_f32, f32::max);
+    if excursion > 0.0 { margin.max(emitter_cull_margin(excursion, turbulence)) } else { margin }
+}
+
 /// Rescales a config's emitter-track positions from the frame it was
 /// authored in to the frame it will play in: `x` and `vx` by the width
 /// ratio, `y` and `vy` by the height ratio. Sizes, speeds, lifetimes, and
@@ -48,13 +71,7 @@ pub fn fit_track(
     from: (f32, f32),
     to: (f32, f32),
 ) -> Result<ParticleFxConfig, String> {
-    for (name, value) in [("from.width", from.0), ("from.height", from.1), ("to.width", to.0), ("to.height", to.1)] {
-        if !value.is_finite() || value <= 0.0 {
-            return Err(format!("{name} must be a positive finite number, got {value}"));
-        }
-    }
-    let sx = to.0 / from.0;
-    let sy = to.1 / from.1;
+    let (sx, sy) = scale(from, to)?;
     if let Some(track) = config.emitter_track.as_mut() {
         for k in &mut track.keyframes {
             k.x *= sx;
@@ -64,16 +81,8 @@ pub fn fit_track(
         }
     }
     if let (Some(margin), Some(track)) = (config.cull_margin, config.emitter_track.as_ref()) {
-        // Keyframes are the extremes: the emitter moves in straight lines
-        // between them.
-        let excursion = track
-            .keyframes
-            .iter()
-            .map(|k| (-k.x).max(k.x - to.0).max(-k.y).max(k.y - to.1))
-            .fold(0.0_f32, f32::max);
-        if excursion > 0.0 {
-            config.cull_margin = Some(margin.max(emitter_cull_margin(excursion, config.turbulence)));
-        }
+        let path = track.keyframes.iter().map(|k| (k.x, k.y));
+        config.cull_margin = Some(covering_margin(margin, config.turbulence, path, to));
     }
     Ok(config)
 }

@@ -37,13 +37,23 @@ sim.seek(time);                                  // requires an emitterTrack in 
 sim.render();
 sim.frame();                                     // { width, height, data } straight-alpha RGBA8
 sim.particles();                                  // Float32Array view, 8 floats per particle
-sim.particleList();                               // same buffer as { x, y, size, rotation, r, g, b, a }[]
+sim.particleList();                               // same buffer as { x, y, size, rotation, r, g, b, a, layer }[]
+sim.hasContent();                                 // whether render() has anything to draw
+sim.duration();                                   // the emitterTrack's seconds, or -1 without one
 
-engine.fitTrack(config, from, to);                // rescale an emitterTrack between frame sizes
+sim.layerCount();                                 // layers in the effect, disabled ones included
+sim.layerParticleStart(i);                        // index of layer i's first particle
+sim.layerParticleCount(i);                        // how many it has now
+
+engine.fitTrack(config, from, to);                // rescale an effect's emitter paths between frame sizes
 engine.generateCueTracks(input);                  // lyric-cue timing -> EffectJob[]
 
 sim.dispose();                                    // free the wasm handle
 ```
+
+`EffectConfig` is either a flat effect or a layered one (schema version 6),
+which has a `layers` array. The [core README](https://github.com/OffBy1-tech/BrightFX/blob/main/core/brightfx-core/README.md#layers)
+has the format. It can still change until a release carries it.
 
 `BrightFX.init` loads the wasm once per module instance and every later call
 shares that same load; if it fails the cache clears so a corrected call can

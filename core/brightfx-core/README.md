@@ -193,7 +193,8 @@ flat config except the metadata and `emitterTrack`, plus:
   `emitterTrack` inside a layer rejects the whole file. `clamped` and
   `warnings` name the layer, as in `layers[1].glowRadius`.
 
-`fit_track` and the JavaScript packages do not read version 6 yet.
+`fit_track_json` (`fitTrack` in JavaScript) resizes a layered effect's shared
+path and each layer's own `track`. Offsets and sizes stay as authored.
 
 ## Spin direction
 

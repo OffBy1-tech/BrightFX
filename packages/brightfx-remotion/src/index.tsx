@@ -1,7 +1,7 @@
 // brightfx-remotion: translates Remotion's clock and composition size into
 // wrapper calls. No behavior of its own -- what particles do is decided by
 // the effect config, the core, and the tracks crate. What it does decide
-// is cost: a frame with no particles is not rasterized, and a frame past
+// is cost: a frame with nothing to draw is not rasterized, and a frame past
 // the track's end is not even seeked.
 //
 // Determinism: each Remotion tab holds its own wasm instance and each
@@ -20,11 +20,6 @@ export const DEFAULT_WASM_PATH = "brightfx/brightfx_wasm_bg.wasm";
 /** Below this `amount` the component renders nothing and skips the seek,
  *  matching the compositions' existing `amount <= 0.02` early return. */
 export const VISIBLE_THRESHOLD = 0.02;
-
-/** The core's `MAX_EMITTER_TRACK_DURATION`, in seconds. `seek` clamps its
- *  time to `min(emitterTrack.duration, this)`, so any later time replays
- *  the track's last state; brightfx-js does not export the constant. */
-const MAX_EMITTER_TRACK_DURATION = 600;
 
 export interface BrightFXProps {
   /** A complete effect config carrying an `emitterTrack`. */
@@ -48,8 +43,10 @@ export interface BrightFXProps {
    *  unstable across frames -- particles are not tracked by identity, so
    *  the same index can name a different particle next frame -- so the
    *  rendered element must not carry CSS transitions or hold state that
-   *  depends on being the "same" element across renders. */
-  render?: (particle: Particle, index: number) => React.ReactNode;
+   *  depends on being the "same" element across renders. `layerId` is the
+   *  `id` of the particle's layer, or undefined for an effect without
+   *  layers; `particle.layer` is its index. */
+  render?: (particle: Particle, index: number, layerId: string | undefined) => React.ReactNode;
   /** Overrides `staticFile(DEFAULT_WASM_PATH)`. */
   wasmSrc?: string;
   style?: React.CSSProperties;
@@ -201,19 +198,19 @@ export const BrightFX: React.FC<BrightFXProps> = ({
   const inWindow = !timeWindow || (time >= timeWindow[0] && time < timeWindow[1]);
   // Strictly past the end: the frame at exactly `duration` is the track's
   // real final state, every later one a frozen replay of it.
-  const trackEnd = Math.min(effect.emitterTrack?.duration ?? Infinity, MAX_EMITTER_TRACK_DURATION);
+  const trackEnd = useMemo(() => sim?.duration() ?? 0, [sim]);
   const visible = amount > VISIBLE_THRESHOLD && inWindow && time <= trackEnd;
 
   // Seeking happens during render so the output is a function of `time`
   // alone. Forward seeks step from the previous frame; a skipped frame
   // (invisible) just makes the next step longer. Every visible frame is
   // seeked; rasterizing, copying, and unpremultiplying a full frame is
-  // skipped when the seek leaves no particles -- for an effect without
+  // skipped when the seek leaves nothing to draw -- for an effect without
   // idle emission, most of its timeline between cues.
   const pixels = useMemo(() => {
     if (!sim || !visible || mode !== "frame") return null;
     sim.seek(time);
-    if (sim.particleCount() === 0) return null;
+    if (!sim.hasContent()) return null;
     sim.render();
     return sim.frame();
   }, [sim, visible, mode, time]);
@@ -229,7 +226,7 @@ export const BrightFX: React.FC<BrightFXProps> = ({
     const canvas = canvasRef.current;
     if (!canvas || !pixels) return;
     // A rendered frame that is 0x0 or short is a broken viewport, not a
-    // frame with no particles (those never reach here: `pixels` is null).
+    // frame with nothing to draw (those never reach here: `pixels` is null).
     if (pixels.width === 0 || pixels.height === 0 || pixels.data.length !== pixels.width * pixels.height * 4) {
       cancelRender(new Error("BrightFX: rendered frame is 0x0 or truncated (viewport unset?)"));
       return;
@@ -258,14 +255,14 @@ export const BrightFX: React.FC<BrightFXProps> = ({
             key={i}
             style={{ position: "absolute", left: p.x, top: p.y, transform: "translate(-50%, -50%)", opacity: p.a }}
           >
-            {render(p, i)}
+            {render(p, i, effect.layers?.[p.layer]?.id)}
           </div>
         ))}
       </AbsoluteFill>
     );
   }
 
-  // No pixels means no particles: unmount the canvas rather than leave the
+  // No pixels means nothing to draw: unmount the canvas rather than leave the
   // previous frame's drawing on it.
   return (
     <AbsoluteFill style={{ pointerEvents: "none", opacity: amount, ...style }}>

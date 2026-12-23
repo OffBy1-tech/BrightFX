@@ -151,6 +151,7 @@ pub(crate) fn parse_effect(value: Value) -> Result<Parsed, String> {
 fn parse_layered(value: Value) -> Result<Parsed, String> {
     let invalid = |error: serde_json::Error| format!("invalid config: {error}");
     let mut body: EffectBody = serde_json::from_value(value.clone()).map_err(invalid)?;
+    check_track_shape(&value["emitterTrack"], "emitterTrack").map_err(|message| format!("invalid config: {message}"))?;
     if body.layers.len() > MAX_LAYERS {
         return Err(format!("invalid config: {} layers, and an effect may have {MAX_LAYERS}", body.layers.len()));
     }
@@ -173,6 +174,21 @@ fn parse_layered(value: Value) -> Result<Parsed, String> {
 
     let effect = Effect { name: body.name, duration: body.emitter_track.map(|track| track.duration), layers };
     Ok(Parsed { effect, clamped, warnings })
+}
+
+/// Refuses a track or keyframe written as an array of its fields in order.
+/// serde reads that as the struct, but code that edits the document, like
+/// `fit_track_json`, looks fields up by name.
+fn check_track_shape(track: &Value, name: &str) -> Result<(), String> {
+    if track.is_null() {
+        return Ok(());
+    }
+    let fields = track.as_object().ok_or_else(|| format!("{name} is not an object"))?;
+    let keyframes = fields.get("keyframes").and_then(Value::as_array);
+    match keyframes.into_iter().flatten().position(|keyframe| !keyframe.is_object()) {
+        Some(index) => Err(format!("{name}.keyframes[{index}] is not an object")),
+        None => Ok(()),
+    }
 }
 
 /// One layer. `effect` is the whole document, for its metadata. An error
@@ -199,6 +215,10 @@ fn parse_layer(
     // Ignoring it would lose the author's path without a word.
     if fields.get("emitterTrack").is_some_and(|track| !track.is_null()) {
         return Err("emitterTrack belongs to the effect; a layer's own path goes in track".into());
+    }
+
+    if let Some(track) = fields.get("track") {
+        check_track_shape(track, "track")?;
     }
 
     let mut header: LayerHeader = serde_json::from_value(Value::Object(fields.clone())).map_err(|e| e.to_string())?;

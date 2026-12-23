@@ -21,6 +21,8 @@ export interface Particle {
   g: number;
   b: number;
   a: number;
+  /** Index into the effect's `layers`; 0 for an effect without them. */
+  layer: number;
 }
 
 /** Straight-alpha RGBA8, row-major, `width * 4` bytes per row: exactly what
@@ -65,9 +67,10 @@ export interface EmitterTrack {
  */
 export type SpinDirection = "fixed" | "random";
 
-/** A `.brightfx.json` config. Typed loosely: the core validates it. */
-export type EffectConfig = {
+/** An effect without layers: schema versions 1 to 5. */
+export type FlatEffectConfig = {
   schemaVersion: number;
+  layers?: undefined;
   emitterTrack?: EmitterTrack | null;
   /** Schema version 3+. Omitted means `"fixed"`. */
   spinDirection?: SpinDirection;
@@ -93,6 +96,48 @@ export type EffectConfig = {
    *  `brightfx-remotion` README. */
   cullMargin?: number | null;
 } & Record<string, unknown>;
+
+/** One layer of a version 6 effect: the fields of a flat config, except its
+ *  metadata and `emitterTrack`, plus these. */
+export type ParticleLayer = {
+  kind: "particles";
+  /** Unique in the effect. `setConfig` matches layers by it, so a layer
+   *  keeps its live particles when others are added, removed, or moved. */
+  id: string;
+  name?: string;
+  /** `false`: not simulated and not drawn. Omitted means `true`. */
+  enabled?: boolean;
+  /** 0..1, multiplied into each particle's alpha. Omitted means 1. */
+  opacity?: number;
+  /** Seconds before the layer starts, snapped up to 1/60 s. `seek` only. */
+  delay?: number;
+  /** Logical px added to the emitter's position. */
+  offsetX?: number;
+  offsetY?: number;
+  /** Picks the layer's random sequence. Omitted, it comes from `id`; 0
+   *  plays the seed given to `create` as it is. */
+  seedKey?: number | null;
+  /** The layer's own path and triggers. Duration and pre-roll are always
+   *  the effect's. */
+  track?: Pick<EmitterTrack, "keyframes" | "triggers"> | null;
+  spinDirection?: SpinDirection;
+  /** As on a flat config, for this layer alone. */
+  cullMargin?: number | null;
+} & Record<string, unknown>;
+
+/** A schema version 6 effect: up to 8 layers, the first at the back. */
+export type LayeredEffectConfig = {
+  schemaVersion: number;
+  emitterTrack?: EmitterTrack | null;
+  layers: ParticleLayer[];
+  /** These belong to each layer. */
+  spinDirection?: undefined;
+  cullMargin?: undefined;
+} & Record<string, unknown>;
+
+/** A `.brightfx.json` config. Typed loosely: the core validates it. Test
+ *  `config.layers` to tell the two forms apart. */
+export type EffectConfig = FlatEffectConfig | LayeredEffectConfig;
 
 export interface Cue {
   t: [number, number];
@@ -278,6 +323,37 @@ export class Simulation {
     return this.sim.particleCount();
   }
 
+  /** Layers in the effect, disabled ones included, so an index here is an
+   *  index into the config's `layers`. 1 for an effect without layers. */
+  layerCount(): number {
+    return this.sim.layerCount();
+  }
+
+  /** Index of the layer's first particle in `particles()` and
+   *  `particleList()`. Layers are back to back in order. */
+  layerParticleStart(layer: number): number {
+    return this.sim.layerParticleStart(layer);
+  }
+
+  /** How many particles the layer has now. 0 for one that is disabled,
+   *  still in its delay, or does not exist. */
+  layerParticleCount(layer: number): number {
+    return this.sim.layerParticleCount(layer);
+  }
+
+  /** The `emitterTrack`'s duration in seconds as `seek` applies it (at most
+   *  600), or -1 when the effect has no track. */
+  duration(): number {
+    return this.sim.duration();
+  }
+
+  /** Whether `render` has anything to draw. Ask this before skipping a
+   *  frame, not `particleCount() === 0`: not every kind of layer will be
+   *  made of particles. */
+  hasContent(): boolean {
+    return this.sim.hasContent();
+  }
+
   /** A view over the live particle buffer, `particleFloats()` floats per
    *  particle. Valid until the next `seek`/`advance`/`triggerBurst`/
    *  `setConfig`/`setBounds`/`setViewport`; never cache it. */
@@ -299,8 +375,11 @@ export class Simulation {
     }
     const v = this.particles();
     const out: Particle[] = new Array(v.length / stride);
+    let layer = 0;
+    let layerEnd = this.layerParticleCount(0);
     for (let i = 0, o = 0; o < v.length; i++, o += stride) {
-      out[i] = { x: v[o], y: v[o + 1], size: v[o + 2], rotation: v[o + 3], r: v[o + 4], g: v[o + 5], b: v[o + 6], a: v[o + 7] };
+      while (i >= layerEnd) layerEnd += this.layerParticleCount(++layer);
+      out[i] = { x: v[o], y: v[o + 1], size: v[o + 2], rotation: v[o + 3], r: v[o + 4], g: v[o + 5], b: v[o + 6], a: v[o + 7], layer };
     }
     return out;
   }
