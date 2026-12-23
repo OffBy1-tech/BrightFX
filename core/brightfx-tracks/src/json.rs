@@ -88,7 +88,8 @@ fn overflow(path: &str, from: (f32, f32), to: (f32, f32)) -> String {
 fn fit_layered(config: &mut Value, from: (f32, f32), to: (f32, f32)) -> Result<(), String> {
     let ratio = scale(from, to)?;
     let fit = |track: &mut Value, path: &str| {
-        fit_keyframes(&mut track["keyframes"], ratio).map_err(|field| overflow(&format!("{path}.keyframes{field}"), from, to))
+        let Some(keyframes) = track.get_mut("keyframes") else { return Ok(()) };
+        fit_keyframes(keyframes, ratio).map_err(|field| overflow(&format!("{path}.keyframes{field}"), from, to))
     };
     if config["emitterTrack"].is_null() {
         return Ok(());
@@ -404,6 +405,22 @@ mod tests {
         config["layers"][1]["id"] = "haze".into();
         assert!(error(&config, (160.0, 96.0)).contains("layers[1]: id"));
         assert!(error(&layered(), (0.0, 96.0)).contains("to.width"));
+    }
+
+    #[test]
+    fn a_track_or_keyframe_written_as_an_array_is_refused_not_a_panic() {
+        // serde reads a struct from an array of its fields in order too.
+        for (at, array, expected) in [
+            ("/emitterTrack", serde_json::json!([2.0, 0.0, [], []]), "emitterTrack is not an object"),
+            ("/emitterTrack/keyframes/1", serde_json::json!([2.0, 150.0, 40.0, null, null]), "emitterTrack.keyframes[1] is not an object"),
+            ("/layers/2/track", serde_json::json!([[], []]), "layers[2]: track is not an object"),
+            ("/layers/2/track/keyframes/0", serde_json::json!([0.0, 1.0, 2.0, null, null]), "layers[2]: track.keyframes[0] is not an object"),
+        ] {
+            let mut config = layered();
+            *config.pointer_mut(at).unwrap() = array;
+            let v = fit_to(&config, (320.0, 192.0));
+            assert_eq!(v["error"], format!("invalid config: {expected}"), "{at}");
+        }
     }
 
     #[test]
