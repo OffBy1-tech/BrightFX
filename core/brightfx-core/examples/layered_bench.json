@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 6,
+  "id": "layered-bench",
+  "name": "Layered benchmark",
+  "category": "custom",
+  "description": "Two rings of radius 250 and three layers of 500 particles in all",
+  "icon": "",
+  "emitterTrack": {
+    "duration": 4.0,
+    "keyframes": [
+      {
+        "time": 0.0,
+        "x": 640.0,
+        "y": 400.0
+      }
+    ],
+    "triggers": [
+      {
+        "time": 0.0,
+        "kind": "burst"
+      },
+      {
+        "time": 0.2,
+        "kind": "burst"
+      },
+      {
+        "time": 0.4,
+        "kind": "burst"
+      },
+      {
+        "time": 0.6,
+        "kind": "burst"
+      },
+      {
+        "time": 0.8,
+        "kind": "burst"
+      }
+    ]
+  },
+  "layers": [
+    {
+      "kind": "surface",
+      "id": "halo",
+      "surface": "ring",
+      "playback": "continuous",
+      "blendMode": "lighter",
+      "radius": 250.0,
+      "thickness": 90.0,
+      "symmetry": 6,
+      "spin": 30.0,
+      "primaryColor": "#7a3cff",
+      "secondaryColor": "#f3dcff"
+    },
+    {
+      "kind": "particles",
+      "id": "stars",
+      "emitter": {
+        "spawnRateWhileActive": 0.0,
+        "spawnBurstSize": 40,
+        "spawnRateIdle": 0.0,
+        "emissionPattern": "radial-burst",
+        "emissionAngle": 0.0,
+        "emissionSpread": 360.0,
+        "velocityInheritance": 0.0
+      },
+      "shape": "sparkle-star",
+      "blendMode": "lighter",
+      "glowBloom": true,
+      "glowRadius": 10.0,
+      "initialSpeedMin": 0.5,
+      "initialSpeedMax": 4.0,
+      "gravityX": 0.0,
+      "gravityY": 0.0,
+      "drag": 0.99,
+      "turbulence": 0.0,
+      "vortexAttraction": 0.0,
+      "rotationSpeedMin": 0.0,
+      "rotationSpeedMax": 0.05,
+      "lifetimeMin": 240.0,
+      "lifetimeMax": 240.0,
+      "startSize": 6.0,
+      "peakSize": 9.0,
+      "endSize": 6.0,
+      "sizeCurve": "constant",
+      "colorMode": "single",
+      "primaryColor": "#ffe9b0",
+      "secondaryColor": "#ffe9b0",
+      "accentColor": "#ffe9b0",
+      "rainbowSpeed": 0.0,
+      "startAlpha": 1.0,
+      "peakAlpha": 1.0,
+      "endAlpha": 1.0
+    },
+    {
+      "kind": "particles",
+      "id": "dots",
+      "emitter": {
+        "spawnRateWhileActive": 0.0,
+        "spawnBurstSize": 40,
+        "spawnRateIdle": 0.0,
+        "emissionPattern": "radial-burst",
+        "emissionAngle": 0.0,
+        "emissionSpread": 360.0,
+        "velocityInheritance": 0.0
+      },
+      "shape": "circle",
+      "blendMode": "lighter",
+      "glowBloom": true,
+      "glowRadius": 10.0,
+      "initialSpeedMin": 0.5,
+      "initialSpeedMax": 4.0,
+      "gravityX": 0.0,
+      "gravityY": 0.0,
+      "drag": 0.99,
+      "turbulence": 0.0,
+      "vortexAttraction": 0.0,
+      "rotationSpeedMin": 0.0,
+      "rotationSpeedMax": 0.05,
+      "lifetimeMin": 240.0,
+      "lifetimeMax": 240.0,
+      "startSize": 6.0,
+      "peakSize": 9.0,
+      "endSize": 6.0,
+      "sizeCurve": "constant",
+      "colorMode": "single",
+      "primaryColor": "#ff9a3c",
+      "secondaryColor": "#ff9a3c",
+      "accentColor": "#ff9a3c",
+      "rainbowSpeed": 0.0,
+      "startAlpha": 1.0,
+      "peakAlpha": 1.0,
+      "endAlpha": 1.0
+    },
+    {
+      "kind": "particles",
+      "id": "motes",
+      "emitter": {
+        "spawnRateWhileActive": 0.0,
+        "spawnBurstSize": 20,
+        "spawnRateIdle": 0.0,
+        "emissionPattern": "radial-burst",
+        "emissionAngle": 0.0,
+        "emissionSpread": 360.0,
+        "velocityInheritance": 0.0
+      },
+      "shape": "glow-disc",
+      "blendMode": "lighter",
+      "glowBloom": true,
+      "glowRadius": 10.0,
+      "initialSpeedMin": 0.5,
+      "initialSpeedMax": 4.0,
+      "gravityX": 0.0,
+      "gravityY": 0.0,
+      "drag": 0.99,
+      "turbulence": 0.0,
+      "vortexAttraction": 0.0,
+      "rotationSpeedMin": 0.0,
+      "rotationSpeedMax": 0.05,
+      "lifetimeMin": 240.0,
+      "lifetimeMax": 240.0,
+      "startSize": 6.0,
+      "peakSize": 9.0,
+      "endSize": 6.0,
+      "sizeCurve": "constant",
+      "colorMode": "single",
+      "primaryColor": "#9fd0ff",
+      "secondaryColor": "#9fd0ff",
+      "accentColor": "#9fd0ff",
+      "rainbowSpeed": 0.0,
+      "startAlpha": 1.0,
+      "peakAlpha": 1.0,
+      "endAlpha": 1.0
+    },
+    {
+      "kind": "surface",
+      "id": "line",
+      "surface": "ring",
+      "playback": "continuous",
+      "blendMode": "lighter",
+      "radius": 250.0,
+      "thickness": 40.0,
+      "primaryColor": "#1fb5ff",
+      "secondaryColor": "#c8f6ff"
+    }
+  ]
+}

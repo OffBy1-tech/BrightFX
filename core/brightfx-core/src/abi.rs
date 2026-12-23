@@ -282,8 +282,8 @@ impl AbiSimulation {
     }
 
     /// Whether `render` has anything to draw. Hosts that skip empty frames
-    /// should ask this rather than compare `particle_count` to 0: not every
-    /// kind of layer will be made of particles.
+    /// should ask this rather than compare `particle_count` to 0: a surface
+    /// layer draws without particles.
     pub fn has_content(&self) -> bool {
         !self.poisoned && self.sim.has_content()
     }

@@ -69,6 +69,20 @@ test("particleList() is the buffer as objects", () => {
   sim.dispose();
 });
 
+test("an effect of surfaces alone draws the recorded frame without particles", () => {
+  const expected = JSON.parse(read("ffi-surface.expected.json"));
+  const sim = engine.create(expected.seed);
+  assert.deepEqual(sim.setConfig(read("ffi-surface.config.json")), { ok: true, clamped: [], warnings: [] });
+  sim.setViewport(expected.width, expected.height, expected.scale);
+  for (const time of expected.seekTimes) sim.seek(time);
+  assert.deepEqual([sim.particleCount(), sim.particleList(), sim.hasContent()], [0, [], true]);
+  sim.render();
+  // Byte for byte: a surface uses no platform math.
+  const recorded = unpremultiply(new Uint8Array(readFileSync(join(fixtures, expected.rgbaFile))));
+  assert.deepEqual(Buffer.from(sim.frame().data), Buffer.from(recorded));
+  sim.dispose();
+});
+
 test("a layered effect reports its layers, and each particle its own", () => {
   const expected = JSON.parse(read("ffi-layers.expected.json"));
   const sim = engine.create(expected.seed);

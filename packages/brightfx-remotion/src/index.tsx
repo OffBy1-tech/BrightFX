@@ -45,7 +45,8 @@ export interface BrightFXProps {
    *  rendered element must not carry CSS transitions or hold state that
    *  depends on being the "same" element across renders. `layerId` is the
    *  `id` of the particle's layer, or undefined for an effect without
-   *  layers; `particle.layer` is its index. */
+   *  layers; `particle.layer` is its index. Surface layers have no
+   *  particles, so this mode skips them, with a warning. */
   render?: (particle: Particle, index: number, layerId: string | undefined) => React.ReactNode;
   /** Overrides `staticFile(DEFAULT_WASM_PATH)`. */
   wasmSrc?: string;
@@ -220,6 +221,15 @@ export const BrightFX: React.FC<BrightFXProps> = ({
     sim.seek(time);
     return sim.particleList();
   }, [sim, visible, mode, time]);
+
+  // The ids rather than the effect: a host may pass a new object each frame.
+  const skipped =
+    mode === "sprite"
+      ? (effect.layers ?? []).filter((layer) => layer.kind === "surface" && layer.enabled !== false).map((layer) => layer.id).join(", ")
+      : "";
+  useEffect(() => {
+    if (skipped) console.warn(`BrightFX: sprite mode cannot draw surface layers, so these are skipped: ${skipped}`);
+  }, [skipped]);
 
   // Draw before paint, so Remotion's screenshot sees this frame's pixels.
   useLayoutEffect(() => {

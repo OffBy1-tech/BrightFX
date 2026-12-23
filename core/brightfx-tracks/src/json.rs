@@ -459,4 +459,15 @@ mod tests {
         let rejected = parse(&generate_cue_tracks_json(input));
         assert!(rejected["error"].as_str().unwrap().starts_with("cue input rejected: cue 0"), "{rejected}");
     }
+
+    #[test]
+    fn fitting_moves_a_surface_and_keeps_its_size() {
+        let config = parse(include_str!("../../fixtures/ffi-surface.config.json"));
+        let fitted = &fit_to(&config, (320.0, 96.0))["config"];
+        assert_eq!(fitted["emitterTrack"]["keyframes"][1]["x"], 260.0);
+        assert_eq!(fitted["layers"][3]["track"]["keyframes"][0]["x"], 240.0);
+        let mut same = fitted["layers"][3].clone();
+        same["track"] = config["layers"][3]["track"].clone();
+        assert_eq!(same, config["layers"][3]);
+    }
 }

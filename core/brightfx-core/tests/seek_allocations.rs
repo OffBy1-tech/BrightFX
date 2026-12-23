@@ -63,7 +63,8 @@ fn culled(bounds: Option<(f32, f32)>) -> AbiSimulation {
     sim
 }
 
-/// Three layers of the pre-roll fixture: culled, delayed, and faded.
+/// Three layers of the pre-roll fixture, culled, delayed, and faded, and a
+/// ring of each playback.
 fn layered() -> AbiSimulation {
     let path = fixtures_dir().join("ffi-preroll.config.json");
     let mut effect: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -76,8 +77,14 @@ fn layered() -> AbiSimulation {
         layer[field] = value.into();
         layer
     };
+    let ring = |playback: &str| {
+        serde_json::json!({
+            "kind": "surface", "id": playback, "surface": "ring", "playback": playback, "life": 1.0,
+            "blendMode": "lighter", "radius": 40.0, "primaryColor": "#fff", "secondaryColor": "#fff",
+        })
+    };
     effect["schemaVersion"] = 6.into();
-    effect["layers"] = vec![layer("a", "cullMargin", 0.0), layer("b", "delay", 0.5), layer("c", "opacity", 0.5)].into();
+    effect["layers"] = vec![layer("a", "cullMargin", 0.0), layer("b", "delay", 0.5), layer("c", "opacity", 0.5), ring("continuous"), ring("burst")].into();
     let mut sim = AbiSimulation::new(42);
     for envelope in [sim.set_config(&effect.to_string()), sim.set_bounds(100.0, 100.0)] {
         assert!(envelope.contains("\"ok\":true"), "{envelope}");

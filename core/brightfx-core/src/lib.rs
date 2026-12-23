@@ -12,7 +12,11 @@ mod particle;
 mod color;
 mod simulation;
 mod composition;
+#[cfg(feature = "render")]
+mod fmath;
 mod effect;
+mod surface;
+pub use surface::{MAX_SURFACE_ANGLE, MAX_SURFACE_RADIUS, MAX_SURFACE_SCALE, MAX_SURFACE_SYMMETRY};
 pub use effect::{MAX_LAYERS, MAX_LAYER_OFFSET};
 pub use schema::MAX_EMITTER_TRACK_DURATION;
 pub use schema::{clamp_or_default, sanitize_preroll, MAX_CULL_MARGIN, MAX_PREROLL};

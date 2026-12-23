@@ -2,7 +2,7 @@ use crate::color::{hex_to_rgb, hsl_to_rgb, interpolate_hex, palette_index, sampl
 use crate::particle::{Particle, ParticlePool, MAX_PARTICLES};
 use crate::rng::Rng;
 use crate::schema::{
-    ColorMode, SpinDirection, EmissionPattern, EmitterKeyframe, ParticleFxConfig, TriggerKind,
+    ColorMode, SpinDirection, EmissionPattern, EmitterKeyframe, EmitterTrack, ParticleFxConfig, TriggerKind,
     MAX_EMITTER_TRACK_DURATION,
     clamp_or_default, sanitize_preroll,
 };
@@ -82,6 +82,13 @@ pub(crate) fn grid_step(target: f32) -> u32 {
 }
 
 /// The sizes `set_bounds` accepts.
+/// The time one `advance` call covers: never negative, and a long stall
+/// counts as `MAX_DELTA_SECONDS`. Not `clamp`, which would pass a NaN on.
+#[allow(clippy::manual_clamp)]
+pub(crate) fn clamp_delta(dt: f32) -> f32 {
+    dt.max(0.0).min(MAX_DELTA_SECONDS)
+}
+
 pub(crate) fn check_bounds(width: f32, height: f32) -> Result<(), String> {
     if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
         Ok(())
@@ -97,9 +104,11 @@ pub(crate) fn check_bounds(width: f32, height: f32) -> Result<(), String> {
 /// reach that time. `0` means it fires at the reset, before any step runs,
 /// which is where a trigger at or before `-preroll` lands.
 #[derive(Debug, Clone, Copy)]
-struct BakedTrigger {
+pub(crate) struct BakedTrigger {
     fire_step: u32,
-    kind: TriggerKind,
+    /// As authored, for a surface, which is not on the grid.
+    pub time: f32,
+    pub kind: TriggerKind,
 }
 
 /// Everything a step can change. The render buffer is not here: it is
@@ -183,19 +192,19 @@ impl StepState {
 /// `config.emitter_track` prepared for replay. Derived from `config`, so
 /// it is rebuilt wherever `config` is replaced.
 #[derive(Debug)]
-struct BakedTrack {
-    keyframes: Vec<EmitterKeyframe>,
+pub(crate) struct BakedTrack {
+    pub keyframes: Vec<EmitterKeyframe>,
     /// In chronological order, which is also fire-step order. Triggers
     /// must be evaluated in time order regardless of how they were
     /// authored -- an out-of-order StopContinuous/StartContinuous pair
     /// landing in the same step would otherwise apply in array order
     /// instead of time order.
-    triggers: Vec<BakedTrigger>,
+    pub triggers: Vec<BakedTrigger>,
     /// `duration`, floored at 0 and capped at `MAX_EMITTER_TRACK_DURATION`.
-    duration_cap: f32,
+    pub duration_cap: f32,
     /// `preroll` through `sanitize_preroll`: in `0..=MAX_PREROLL` and on
     /// the grid, so it is exactly `preroll_steps` steps. NaN is 0.
-    preroll: f32,
+    pub preroll: f32,
     /// Whole grid steps the timeline runs before authored t=0. Step
     /// indices are absolute: 0 is the start of the pre-roll and
     /// `preroll_steps` is t=0, so a `fire_step` or a `baked` cursor of
@@ -422,7 +431,7 @@ impl Simulation {
     /// The emitter stays where `set_emitter` put it for every step.
     pub fn advance(&mut self, dt: f32) {
         self.leave_baked();
-        let fe = dt.max(0.0).min(MAX_DELTA_SECONDS) * REFERENCE_HZ;
+        let fe = clamp_delta(dt) * REFERENCE_HZ;
         let steps = (fe / MAX_STEP_FE).ceil().max(1.0);
         for _ in 0..steps as u32 {
             self.step(fe / steps);
@@ -963,7 +972,7 @@ fn evaluate_alpha_curve(p: &Particle, progress: f32) -> f32 {
     }
 }
 
-fn sample_track(kfs: &[EmitterKeyframe], t: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn sample_track(kfs: &[EmitterKeyframe], t: f32) -> (f32, f32, f32, f32) {
     if kfs.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
@@ -1009,14 +1018,16 @@ fn build_palette(config: &ParticleFxConfig) -> Palette {
     palette
 }
 
-/// The config's `emitter_track` prepared for replay: triggers put in
+fn build_baked_track(config: &ParticleFxConfig) -> Option<Arc<BakedTrack>> {
+    config.emitter_track.as_ref().map(|track| Arc::new(bake_track(track)))
+}
+
+/// A track prepared for replay: triggers put in
 /// chronological order (a stable sort, so triggers authored at the same
 /// time keep their authoring order) with each one's fire step resolved,
 /// and the duration capped. Ready for `seek` to replay without
 /// re-sorting or re-snapping per call.
-fn build_baked_track(config: &ParticleFxConfig) -> Option<Arc<BakedTrack>> {
-    let track = config.emitter_track.as_ref()?;
-
+pub(crate) fn bake_track(track: &EmitterTrack) -> BakedTrack {
     // `clamp_to_bounds` enforces these ranges for well-behaved hosts, but
     // `Simulation` can be built directly from unvalidated JSON, so the
     // ceilings must hold regardless.
@@ -1058,11 +1069,11 @@ fn build_baked_track(config: &ParticleFxConfig) -> Option<Arc<BakedTrack>> {
             let fire_step = (preroll_steps as i64)
                 .saturating_add(signed_grid_step(trig.time))
                 .clamp(0, u32::MAX as i64) as u32;
-            BakedTrigger { fire_step, kind: trig.kind }
+            BakedTrigger { fire_step, time: trig.time, kind: trig.kind }
         })
         .collect();
 
-    Some(Arc::new(BakedTrack { keyframes, triggers, duration_cap, preroll, preroll_steps }))
+    BakedTrack { keyframes, triggers, duration_cap, preroll, preroll_steps }
 }
 
 #[cfg(test)]

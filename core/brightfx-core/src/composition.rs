@@ -1,13 +1,14 @@
 //! An effect being played: its layers, back to front, and the one particle
 //! buffer hosts read.
 //!
-//! Each layer wraps a whole `Simulation`, so its particle pool, random
+//! Each particle layer wraps a whole `Simulation`, so its particle pool, random
 //! streams, emitter state, and seek position are its own: nothing one
 //! layer does can disturb another.
 
-use crate::effect::{layer_seed, Effect, LayerSpec, MAX_LAYERS};
+use crate::effect::{layer_seed, Effect, LayerBody, LayerSpec, MAX_LAYERS};
 use crate::particle::MAX_PARTICLES;
 use crate::simulation::{check_bounds, grid_step, ParticleInstance, Simulation};
+use crate::surface::Surface;
 use std::ops::Range;
 
 /// What `set_emitter` was last given.
@@ -20,11 +21,17 @@ struct Emitter {
     active: bool,
 }
 
+enum Player {
+    /// A disabled layer: it costs nothing and, when enabled again, starts
+    /// over.
+    Off,
+    Particles(Box<Simulation>),
+    Surface(Box<Surface>),
+}
+
 struct Layer {
     spec: LayerSpec,
-    /// `None` while the layer is disabled: it costs nothing and, when
-    /// enabled again, starts over.
-    sim: Option<Simulation>,
+    player: Player,
     /// Where this layer's particles are in the joined buffer.
     range: Range<usize>,
 }
@@ -32,8 +39,11 @@ struct Layer {
 impl Layer {
     fn place_emitter(&mut self, emitter: Emitter) {
         let (dx, dy) = self.spec.offset;
-        if let Some(sim) = &mut self.sim {
-            sim.set_emitter(emitter.x + dx, emitter.y + dy, emitter.vx, emitter.vy, emitter.active);
+        let (x, y) = (emitter.x + dx, emitter.y + dy);
+        match &mut self.player {
+            Player::Off => {}
+            Player::Particles(sim) => sim.set_emitter(x, y, emitter.vx, emitter.vy, emitter.active),
+            Player::Surface(surface) => surface.set_emitter(x, y),
         }
     }
 }
@@ -69,7 +79,8 @@ impl Composition {
 
     /// Replaces the effect. A layer whose id is in both keeps its live
     /// particles, wherever it moved in the order, unless its `seedKey`
-    /// changed. One that did not change at all also keeps its seek
+    /// changed, and a surface its running instance, unless its playback
+    /// did. One that did not change at all also keeps its seek
     /// position, so editing one layer replays only that layer.
     pub fn set_effect(&mut self, effect: Effect) {
         let mut old = std::mem::take(&mut self.layers);
@@ -86,26 +97,46 @@ impl Composition {
     /// The layer `spec` describes, carrying on from `known` where it can.
     fn next_layer(&self, spec: LayerSpec, known: Option<Layer>) -> Layer {
         if !spec.enabled {
-            return Layer { spec, sim: None, range: 0..0 };
+            return Layer { spec, player: Player::Off, range: 0..0 };
         }
-        if let Some(Layer { spec: was, sim: Some(mut sim), .. }) = known {
-            if was.seed_key == spec.seed_key {
-                if was.config != spec.config {
-                    sim.set_config(spec.config.clone());
+        if let Some(Layer { spec: was, mut player, .. }) = known.filter(|layer| layer.spec.seed_key == spec.seed_key) {
+            let carried = match (&mut player, &spec.body) {
+                (Player::Particles(sim), LayerBody::Particles(config)) => {
+                    if was.body != spec.body {
+                        sim.set_config((**config).clone());
+                    }
+                    true
                 }
+                (Player::Surface(surface), LayerBody::Surface(config))
+                    if surface.config().playback == config.playback =>
+                {
+                    if was.body != spec.body {
+                        surface.set_config(config.clone());
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if carried {
                 let moved = was.offset != spec.offset;
-                let mut layer = Layer { spec, sim: Some(sim), range: 0..0 };
+                let mut layer = Layer { spec, player, range: 0..0 };
                 if let (true, Some(emitter)) = (moved, self.emitter) {
                     layer.place_emitter(emitter);
                 }
                 return layer;
             }
         }
-        let mut sim = Simulation::new(spec.config.clone(), layer_seed(self.seed, spec.seed_key));
-        if let Some((width, height)) = self.bounds {
-            sim.set_bounds(width, height).expect("already accepted by check_bounds");
-        }
-        let mut layer = Layer { spec, sim: Some(sim), range: 0..0 };
+        let player = match &spec.body {
+            LayerBody::Particles(config) => {
+                let mut sim = Simulation::new((**config).clone(), layer_seed(self.seed, spec.seed_key));
+                if let Some((width, height)) = self.bounds {
+                    sim.set_bounds(width, height).expect("already accepted by check_bounds");
+                }
+                Player::Particles(Box::new(sim))
+            }
+            LayerBody::Surface(config) => Player::Surface(Box::new(Surface::new(config.clone()))),
+        };
+        let mut layer = Layer { spec, player, range: 0..0 };
         if let Some(emitter) = self.emitter {
             layer.place_emitter(emitter);
         }
@@ -133,27 +164,45 @@ impl Composition {
     }
 
     pub fn trigger_burst(&mut self) {
-        self.sims().for_each(Simulation::trigger_burst);
+        let (x, y) = self.emitter.map_or((0.0, 0.0), |emitter| (emitter.x, emitter.y));
+        for Layer { spec, player, .. } in &mut self.layers {
+            match player {
+                Player::Off => {}
+                Player::Particles(sim) => sim.trigger_burst(),
+                Player::Surface(surface) => surface.trigger_burst(x + spec.offset.0, y + spec.offset.1),
+            }
+        }
         self.join();
     }
 
     pub fn advance(&mut self, dt: f32) {
-        self.sims().for_each(|sim| sim.advance(dt));
+        for layer in &mut self.layers {
+            match &mut layer.player {
+                Player::Off => {}
+                Player::Particles(sim) => sim.advance(dt),
+                Player::Surface(surface) => surface.advance(dt),
+            }
+        }
         self.join();
     }
 
     /// Plays every layer to `time`. The time becomes a grid step once, and
     /// each delay is taken off as whole steps: subtracting seconds could
-    /// round a layer onto a neighboring step. A layer still waiting for its
-    /// delay is empty. A no-op when the effect has no track.
+    /// round a layer onto a neighboring step. A surface has no steps and is
+    /// shown at the exact time. A layer still waiting for its delay is
+    /// empty. A no-op when the effect has no track.
     pub fn seek(&mut self, time: f32) {
         let Some(duration) = self.duration else { return };
-        let step = grid_step(time.max(0.0).min(duration));
-        for layer in &mut self.layers {
-            let Some(sim) = &mut layer.sim else { continue };
-            match step.checked_sub(layer.spec.delay_steps) {
-                Some(local) => sim.seek_step(local),
-                None => sim.clear(),
+        let time = time.max(0.0).min(duration);
+        let step = grid_step(time);
+        for Layer { spec, player, .. } in &mut self.layers {
+            match player {
+                Player::Off => {}
+                Player::Particles(sim) => match step.checked_sub(spec.delay_steps) {
+                    Some(local) => sim.seek_step(local),
+                    None => sim.clear(),
+                },
+                Player::Surface(surface) => surface.seek(time, spec.delay_steps),
             }
         }
         self.join();
@@ -164,7 +213,17 @@ impl Composition {
     pub fn render(&self, renderer: &mut crate::render::Renderer) {
         renderer.clear();
         for layer in &self.layers {
-            renderer.draw(&self.buffer[layer.range.clone()], &layer.spec.config);
+            match (&layer.player, &layer.spec.body) {
+                (Player::Surface(surface), _) => {
+                    if let Some(ring) = surface.ring(layer.spec.opacity) {
+                        renderer.draw_ring(&ring, surface.config().blend_mode);
+                    }
+                }
+                (Player::Particles(_), LayerBody::Particles(config)) => {
+                    renderer.draw(&self.buffer[layer.range.clone()], config);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -195,6 +254,10 @@ impl Composition {
     /// Whether any layer has something to draw right now.
     pub fn has_content(&self) -> bool {
         !self.buffer.is_empty()
+            || self.layers.iter().any(|layer| match &layer.player {
+                Player::Surface(surface) => surface.ring(layer.spec.opacity).is_some(),
+                _ => false,
+            })
     }
 
     pub fn config_name(&self) -> &str {
@@ -207,7 +270,10 @@ impl Composition {
     }
 
     fn sims(&mut self) -> impl Iterator<Item = &mut Simulation> {
-        self.layers.iter_mut().filter_map(|layer| layer.sim.as_mut())
+        self.layers.iter_mut().filter_map(|layer| match &mut layer.player {
+            Player::Particles(sim) => Some(&mut **sim),
+            _ => None,
+        })
     }
 
     /// Copies every layer's particles into the joined buffer. Called after
@@ -216,7 +282,7 @@ impl Composition {
         self.buffer.clear();
         for layer in &mut self.layers {
             let start = self.buffer.len();
-            if let Some(sim) = &layer.sim {
+            if let Player::Particles(sim) = &layer.player {
                 let opacity = layer.spec.opacity;
                 self.buffer.extend(sim.buffer().iter().map(|particle| {
                     let mut particle = *particle;
@@ -233,7 +299,7 @@ impl Composition {
 mod tests {
     use super::*;
     use crate::effect::parse_effect;
-    use crate::effect::testing::{flat, layer, layered};
+    use crate::effect::testing::{flat, layer, layered, ring};
     use serde_json::{json, Value};
 
     fn play(value: Value) -> Composition {
@@ -454,7 +520,7 @@ mod tests {
         let effect = layered(vec![a, edited]);
         edit(&mut comp, effect.clone());
         let baked = |comp: &Composition| {
-            comp.layers.iter().map(|layer| layer.sim.as_ref().unwrap().is_baked()).collect::<Vec<_>>()
+            comp.layers.iter().map(|layer| matches!(&layer.player, Player::Particles(sim) if sim.is_baked())).collect::<Vec<_>>()
         };
         assert_eq!(baked(&comp), [true, false]);
 
@@ -553,5 +619,74 @@ mod tests {
         alone.set_viewport(200, 100, 1.0).unwrap();
         alone.render(sim.buffer(), sim.config());
         assert!(alone.frame() == frame(&comp), "frames differ");
+    }
+
+    fn drawn(comp: &Composition) -> Vec<Option<crate::surface::Ring>> {
+        let ring = |layer: &Layer| match &layer.player {
+            Player::Surface(surface) => surface.ring(layer.spec.opacity),
+            _ => None,
+        };
+        comp.layers.iter().map(ring).collect()
+    }
+
+    #[test]
+    fn a_surface_has_content_but_no_particles_and_leaves_its_neighbors_alone() {
+        let mut alone = play(layered(vec![layer("a", json!({}))]));
+        let mut comp = play(layered(vec![ring("r", json!({})), layer("a", json!({})), ring("off", json!({ "enabled": false }))]));
+        alone.seek(1.5);
+        comp.seek(1.5);
+        assert_eq!(of(&comp, "a"), of(&alone, "a"));
+        assert_eq!((comp.layer_range(0), comp.layer_range(2).len()), (0..0, 0));
+        assert_eq!(drawn(&comp).iter().filter(|ring| ring.is_some()).count(), 1);
+
+        let mut only = play(layered(vec![ring("r", json!({ "delay": 1.0 }))]));
+        only.seek(0.5);
+        assert!(!only.has_content(), "still in its delay");
+        only.seek(1.5);
+        assert!(only.has_content() && only.particle_count() == 0);
+        edit(&mut only, layered(vec![ring("r", json!({ "opacity": 0.0 }))]));
+        only.seek(1.5);
+        assert!(!only.has_content(), "transparent");
+    }
+
+    #[test]
+    fn one_trigger_fires_particles_and_every_burst_surface() {
+        let wave = |extra: Value| {
+            let mut body = json!({ "playback": "burst", "life": 1.0 });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            body
+        };
+        let mut comp = play(layered(vec![layer("a", json!({})), ring("w", wave(json!({ "offsetX": 5.0 }))), ring("halo", json!({}))]));
+        comp.set_emitter(10.0, 20.0, 0.0, 0.0, false);
+        assert!(comp.particle_count() == 0 && drawn(&comp)[1].is_none());
+        comp.trigger_burst();
+        assert!(comp.particle_count() > 0);
+        assert_eq!(drawn(&comp)[1].map(|ring| (ring.cx, ring.cy)), Some((15.0, 20.0)));
+        // The continuous one follows; the burst does not.
+        comp.set_emitter(90.0, 20.0, 0.0, 0.0, false);
+        assert_eq!([1, 2].map(|i| drawn(&comp)[i].unwrap().cx), [15.0, 90.0]);
+    }
+
+    #[test]
+    fn an_edit_keeps_a_running_surface_unless_it_becomes_something_else() {
+        let wave = |id: &str, extra: Value| {
+            let mut wave = ring(id, json!({ "playback": "burst", "life": 1.0 }));
+            wave.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            wave
+        };
+        let run = |after: Value| {
+            let mut comp = play(layered(vec![wave("w", json!({}))]));
+            comp.set_emitter(10.0, 20.0, 0.0, 0.0, false);
+            comp.trigger_burst();
+            comp.advance(0.1);
+            edit(&mut comp, after);
+            (comp.has_content(), comp.particle_count(), drawn(&comp)[0].map(|ring| ring.radius))
+        };
+        assert_eq!(run(layered(vec![wave("w", json!({ "radius": 80.0 }))])), (true, 0, Some(80.0)));
+        assert!(!run(layered(vec![wave("w", json!({ "seedKey": 9 }))])).0, "a new key restarts it");
+        assert!(!run(layered(vec![wave("x", json!({}))])).0, "another layer");
+        assert!(!run(layered(vec![layer("w", json!({}))])).0, "now made of particles");
+        // Now continuous: running from the edit, where the emitter is.
+        assert_eq!(run(layered(vec![ring("w", json!({ "fadeOut": 0.5 }))])), (true, 0, Some(40.0)));
     }
 }

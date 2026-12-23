@@ -110,6 +110,19 @@ frame). On Apple M3, release, ms per frame:
 | lightning-bolt | 0.9 | 4.1 | 6.0 |
 | rune | 1.5 | 5.1 | 7.1 |
 
+It also times a layered scene, two rings of radius 250 around three layers
+of 500 particles in all, against a budget of 8 ms. `node
+core/harnesses/node/bench.mjs` draws the same scene through the wasm build.
+On Apple M6, ms per frame:
+
+| | native | wasm in Node |
+|---|---|---|
+| two rings | 1.9 | 3.2 |
+| three particle layers | 1.9 | 4.3 |
+| all five | 3.8 | 7.5 |
+
+Building the wasm with `simd128` did not make it faster, so it is not used.
+
 The spec's budget is under 4 ms for the reference scene; it started at
 8.7 ms. Glow stamping is still the hot path. What keeps it at this cost:
 each frame row is clipped to an octagon around the halo; a pixel whose
@@ -152,7 +165,8 @@ platforms. CI does not run it, since an intended change should fail it.
 ## Layers
 
 **In progress: schema version 6 can still change until a release carries
-it.** A version 6 file stacks up to 8 particle layers in one effect.
+it.** A version 6 file stacks up to 8 layers in one effect. A layer is made
+of particles or is a [surface](#surfaces), a shape drawn around the emitter.
 Versions 1-5 load and play as before, as one layer.
 
 ```json
@@ -161,17 +175,19 @@ Versions 1-5 load and play as before, as one layer.
   "id": "...", "name": "...", "category": "magic", "description": "", "icon": "",
   "emitterTrack": { "duration": 6, "keyframes": [], "triggers": [] },
   "layers": [
-    { "kind": "particles", "id": "dust", "delay": 0.25, "opacity": 0.8, "shape": "circle", "...": "..." }
+    { "kind": "particles", "id": "dust", "delay": 0.25, "opacity": 0.8, "shape": "circle", "...": "..." },
+    { "kind": "surface", "id": "wave", "surface": "ring", "playback": "burst", "...": "..." }
   ]
 }
 ```
 
-Layers draw in array order, the first at the back. Each has the fields of a
-flat config except the metadata and `emitterTrack`, plus:
+Layers draw in array order, the first at the back. A particle layer has the
+fields of a flat config except the metadata and `emitterTrack`. Every layer
+has:
 
 | field | default | meaning |
 |---|---|---|
-| `kind` | required | `particles` |
+| `kind` | required | `particles` or `surface` |
 | `id` | required | unique; matches the layer across `set_config` calls |
 | `enabled` | `true` | `false`: not simulated, not drawn |
 | `opacity` | 1 | multiplies the layer's alpha, in the particle buffer too |
@@ -184,17 +200,62 @@ flat config except the metadata and `emitterTrack`, plus:
   `set_emitter`. The duration and pre-roll are always the effect's.
 - A layer's particles depend on the host's seed and its own `seedKey`, never
   on its position or the other layers.
-- Each layer has its own pool of 500 particles. The buffer holds the layers'
+- Each particle layer has its own pool of 500 particles. The buffer holds the layers'
   particles back to back, in layer order; `layer_particle_start(i)` and
   `layer_particle_count(i)` say where layer `i`'s are.
 - `set_config` matches layers by `id`. A match keeps its live particles
-  unless its `seedKey` changed. A disabled layer starts over when enabled.
+  or running surface unless its `seedKey`, `kind`, or `playback` changed. A
+  disabled layer starts over when enabled.
 - A duplicate or empty `id`, an unknown `kind`, a ninth layer, or an
   `emitterTrack` inside a layer rejects the whole file. `clamped` and
   `warnings` name the layer, as in `layers[1].glowRadius`.
 
 `fit_track_json` (`fitTrack` in JavaScript) resizes a layered effect's shared
 path and each layer's own `track`. Offsets and sizes stay as authored.
+
+### Surfaces
+
+A surface is computed per pixel, with no particles. There is one so far,
+`ring`: a bright line with a glow trailing inward, for shockwaves, pulses,
+and halos.
+
+```json
+{
+  "kind": "surface", "id": "wave", "surface": "ring", "playback": "burst", "life": 0.9,
+  "blendMode": "lighter", "radius": 170, "thickness": 54, "startScale": 0.05,
+  "primaryColor": "#ff6a2a", "secondaryColor": "#fff3d0"
+}
+```
+
+| field | default | meaning |
+|---|---|---|
+| `surface` | required | `ring` |
+| `playback` | required | `continuous` or `burst` |
+| `blendMode` | required | as for particles |
+| `radius` | required | logical px from the emitter to the line |
+| `thickness` | 24 | logical px the glow trails inward; 0 is a bare line |
+| `startScale`, `endScale` | 1 | multiply `radius` and `thickness`, from start to end |
+| `symmetry` | 0 | bright lobes around the ring, up to 64; 0 is even all the way round |
+| `rotation`, `spin` | 0 | degrees, and degrees per second; they turn the lobes |
+| `fadeIn` | 0 | seconds |
+| `fadeOut` | see below | seconds, ending at the end |
+| `life` | required for `burst` | seconds a burst lasts |
+| `primaryColor`, `secondaryColor` | required | the glow, and the line |
+
+- `burst` starts over at each burst, the same ones that burst particles, and
+  stays where it fired. The newest wins, so for rings that overlap use a
+  layer for each. It grows fast and eases to rest, and fades over its whole
+  `life` unless `fadeOut` says otherwise.
+- `continuous` follows the emitter from the layer's `delay` to the end of
+  the effect, growing at a steady rate, whatever the triggers say. It does
+  not fade out unless `fadeOut` is set. Under `advance` there is no end, so
+  it stays at `startScale`, and it first shows once `set_emitter` is called.
+- `seek` shows a surface at the exact time, not at a 1/60 s step.
+- A surface has no particles, so `particle_count` can be 0 with something to
+  draw. Ask `has_content`. A host that draws its own sprites cannot show one.
+- Surfaces use no platform math (see `fmath.rs`), so a frame of surfaces
+  alone has the same bytes on every target. The `ffi-surface` fixture holds
+  every harness to that.
 
 ## Spin direction
 

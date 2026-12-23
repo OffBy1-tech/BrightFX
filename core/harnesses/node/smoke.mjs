@@ -58,10 +58,6 @@ const seekForwardExpected = JSON.parse(
 const prerollConfigJson = readFileSync(join(fixtures, "ffi-preroll.config.json"), "utf8");
 const prerollExpected = JSON.parse(readFileSync(join(fixtures, "ffi-preroll.expected.json"), "utf8"));
 
-const layersConfigJson = readFileSync(join(fixtures, "ffi-layers.config.json"), "utf8");
-const layersExpected = JSON.parse(readFileSync(join(fixtures, "ffi-layers.expected.json"), "utf8"));
-const layersBytes = new Uint8Array(readFileSync(join(fixtures, layersExpected.rgbaFile)));
-
 const cueInputJson = readFileSync(join(fixtures, "tracks-cues.input.json"), "utf8");
 const cueExpectedText = readFileSync(join(fixtures, "tracks-cues.expected.json"), "utf8");
 
@@ -275,7 +271,12 @@ test("the render protocol reproduces the Rust frame", () => {
   sim.free();
 });
 
-test("a layered effect reproduces the Rust buffer, layer ranges, and frame", () => {
+// The first is made of particles; the second is surfaces alone, and its frame
+// must match to the byte.
+for (const [name, what] of [["ffi-layers", "a layered effect"], ["ffi-surface", "an effect of surfaces alone"]]) test(`${what} reproduces the Rust buffer, layer ranges, and frame`, () => {
+  const layersConfigJson = readFileSync(join(fixtures, `${name}.config.json`), "utf8");
+  const layersExpected = JSON.parse(readFileSync(join(fixtures, `${name}.expected.json`), "utf8"));
+  const layersBytes = new Uint8Array(readFileSync(join(fixtures, layersExpected.rgbaFile)));
   assert.ok(layersExpected.nonzeroPixels > 500, "layered fixture is vacuous");
   const sim = new mod.BrightFx(BigInt(layersExpected.seed));
   assert.equal(sim.layerCount(), 1, "the default config is one layer");

@@ -377,36 +377,41 @@ internal static class Program
             frameSim.Ptr, frameExpected.Width, frameExpected.Height, frameBytes, frameExpected.ChannelTolerance, frameExpected.MaxDifferingPixels);
         Console.WriteLine("  ok  the render protocol reproduces the Rust frame");
 
-        string layersConfigJson = File.ReadAllText(Path.Combine(fixtures, "ffi-layers.config.json"));
-        LayersExpectation layersExpected = JsonSerializer.Deserialize<LayersExpectation>(
-            File.ReadAllText(Path.Combine(fixtures, "ffi-layers.expected.json")))!;
-        byte[] layersBytes = File.ReadAllBytes(Path.Combine(fixtures, layersExpected.RgbaFile));
-        if (layersExpected.NonzeroPixels <= 500) Fail("layered fixture is vacuous");
-
-        using var layersSim = new Simulation(layersExpected.Seed);
-        if (Native.bfx_layer_count(layersSim.Ptr) != 1 || Native.bfx_duration(layersSim.Ptr) != -1f || Native.bfx_has_content(layersSim.Ptr))
-            Fail("the default config is not one empty layer with no track");
-        ApplyConfig(layersSim.Ptr, layersConfigJson, "layered config");
-        ApplyViewport(layersSim.Ptr, layersExpected.Width, layersExpected.Height, layersExpected.Scale);
-        foreach (float time in layersExpected.SeekTimes) Native.bfx_seek(layersSim.Ptr, time);
-        AssertBufferMatches(layersSim.Ptr, layersExpected.ParticleCount, layersExpected.ParticleFloats, layersExpected.Buffer, layersExpected.Tolerance);
-
-        uint layerCount = Native.bfx_layer_count(layersSim.Ptr);
-        if (layerCount != layersExpected.Layers.Length) Fail($"layer count diverged: {layerCount} vs {layersExpected.Layers.Length}");
-        for (uint i = 0; i < layerCount; i++)
+        // The first is made of particles; the second is surfaces alone, and its
+        // frame must match to the byte.
+        foreach (var (name, what) in new[] { ("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone") })
         {
-            uint start = Native.bfx_layer_particle_start(layersSim.Ptr, i), count = Native.bfx_layer_particle_count(layersSim.Ptr, i);
-            if (start != layersExpected.Layers[i].Start || count != layersExpected.Layers[i].Count)
-                Fail($"layer {i}'s range diverged: {count} from {start}");
-        }
-        if (Native.bfx_layer_particle_count(layersSim.Ptr, layerCount) != 0) Fail("a layer that does not exist has particles");
-        if (Native.bfx_duration(layersSim.Ptr) != layersExpected.Duration || !Native.bfx_has_content(layersSim.Ptr))
-            Fail("duration or has_content diverged");
+            string layersConfigJson = File.ReadAllText(Path.Combine(fixtures, $"{name}.config.json"));
+            LayersExpectation layersExpected = JsonSerializer.Deserialize<LayersExpectation>(
+                File.ReadAllText(Path.Combine(fixtures, $"{name}.expected.json")))!;
+            byte[] layersBytes = File.ReadAllBytes(Path.Combine(fixtures, layersExpected.RgbaFile));
+            if (layersExpected.NonzeroPixels <= 500) Fail("layered fixture is vacuous");
 
-        Native.bfx_render(layersSim.Ptr);
-        AssertFrameMatches(
-            layersSim.Ptr, layersExpected.Width, layersExpected.Height, layersBytes, layersExpected.ChannelTolerance, layersExpected.MaxDifferingPixels);
-        Console.WriteLine("  ok  a layered effect reproduces the Rust buffer, layer ranges, and frame");
+            using var layersSim = new Simulation(layersExpected.Seed);
+            if (Native.bfx_layer_count(layersSim.Ptr) != 1 || Native.bfx_duration(layersSim.Ptr) != -1f || Native.bfx_has_content(layersSim.Ptr))
+                Fail("the default config is not one empty layer with no track");
+            ApplyConfig(layersSim.Ptr, layersConfigJson, "layered config");
+            ApplyViewport(layersSim.Ptr, layersExpected.Width, layersExpected.Height, layersExpected.Scale);
+            foreach (float time in layersExpected.SeekTimes) Native.bfx_seek(layersSim.Ptr, time);
+            AssertBufferMatches(layersSim.Ptr, layersExpected.ParticleCount, layersExpected.ParticleFloats, layersExpected.Buffer, layersExpected.Tolerance);
+
+            uint layerCount = Native.bfx_layer_count(layersSim.Ptr);
+            if (layerCount != layersExpected.Layers.Length) Fail($"layer count diverged: {layerCount} vs {layersExpected.Layers.Length}");
+            for (uint i = 0; i < layerCount; i++)
+            {
+                uint start = Native.bfx_layer_particle_start(layersSim.Ptr, i), count = Native.bfx_layer_particle_count(layersSim.Ptr, i);
+                if (start != layersExpected.Layers[i].Start || count != layersExpected.Layers[i].Count)
+                    Fail($"layer {i}'s range diverged: {count} from {start}");
+            }
+            if (Native.bfx_layer_particle_count(layersSim.Ptr, layerCount) != 0) Fail("a layer that does not exist has particles");
+            if (Native.bfx_duration(layersSim.Ptr) != layersExpected.Duration || !Native.bfx_has_content(layersSim.Ptr))
+                Fail("duration or has_content diverged");
+
+            Native.bfx_render(layersSim.Ptr);
+            AssertFrameMatches(
+                layersSim.Ptr, layersExpected.Width, layersExpected.Height, layersBytes, layersExpected.ChannelTolerance, layersExpected.MaxDifferingPixels);
+            Console.WriteLine($"  ok  {what} reproduces the Rust buffer, layer ranges, and frame");
+        }
 
         // --- culling and warnings ---
         // No viewport here (sprite mode): bfx_set_bounds is the only way to

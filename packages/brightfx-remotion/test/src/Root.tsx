@@ -3,6 +3,7 @@ import { Composition, staticFile, useCurrentFrame } from "remotion";
 import { BrightFX, useBrightFX } from "../../src/index";
 import seekConfig from "../../../../core/fixtures/ffi-seek.config.json";
 import layersConfig from "../../../../core/fixtures/ffi-layers.config.json";
+import surfaceConfig from "../../../../core/fixtures/ffi-surface.config.json";
 import shared from "../fixtures/probe-effects.json";
 import { log, sizedWith } from "./probes";
 
@@ -10,6 +11,7 @@ const WASM = staticFile("brightfx_wasm_bg.wasm");
 type Effect = React.ComponentProps<typeof BrightFX>["effect"];
 const effect = seekConfig as unknown as Effect;
 const layeredEffect = layersConfig as unknown as Effect;
+const surfaceEffect = surfaceConfig as unknown as Effect;
 
 const withTriggers = (triggers: unknown[]): Effect =>
   ({ ...effect, emitterTrack: { ...effect.emitterTrack!, triggers } }) as Effect;
@@ -70,6 +72,12 @@ const LayeredSpriteTest: React.FC = () => (
       <div style={{ width: 4, height: 4, background: layerId ? (shared.layerColors as Record<string, string>)[layerId] : "#ffffff" }} />
     )}
   />
+);
+
+// Surfaces alone: something to draw on every frame, and never a particle.
+const SurfaceFrameTest: React.FC = () => <BrightFX effect={surfaceEffect} seed={42} mode="frame" wasmSrc={WASM} />;
+const SurfaceSpriteTest: React.FC = () => (
+  <BrightFX effect={{ ...surfaceEffect }} seed={42} mode="sprite" wasmSrc={WASM} render={() => <div />} />
 );
 
 const EmptyFrameTest: React.FC = () => (
@@ -159,6 +167,8 @@ export const Root: React.FC = () => (
     <Composition id="SpriteModeTest" component={SpriteModeTest} durationInFrames={60} {...size} />
     <Composition id="LayeredFrameTest" component={LayeredFrameTest} durationInFrames={60} {...size} />
     <Composition id="LayeredSpriteTest" component={LayeredSpriteTest} durationInFrames={60} {...size} />
+    <Composition id="SurfaceFrameTest" component={SurfaceFrameTest} durationInFrames={60} {...size} />
+    <Composition id="SurfaceSpriteTest" component={SurfaceSpriteTest} durationInFrames={60} {...size} />
     <Composition id="EmptyFrameTest" component={EmptyFrameTest} durationInFrames={60} {...size} />
     <Composition id="PastTrackEndTest" component={PastTrackEndTest} durationInFrames={90} {...size} />
     <Composition id="BurstRangeTest" component={BurstRangeTest} durationInFrames={60} {...size} />
