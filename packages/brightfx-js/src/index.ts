@@ -169,6 +169,9 @@ export type LayeredEffectConfig = {
   schemaVersion: number;
   emitterTrack?: EmitterTrack | null;
   layers: Layer[];
+  /** Light spread across the whole frame, over every layer. `strength` is
+   *  0..2, and 0 is off; `radius` is 1..100 logical px. */
+  bloom?: { strength: number; radius: number } | null;
   /** These belong to each layer. */
   spinDirection?: undefined;
   cullMargin?: undefined;

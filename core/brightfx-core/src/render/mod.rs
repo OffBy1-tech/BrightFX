@@ -8,8 +8,11 @@ mod path;
 mod paint;
 mod shapes;
 mod glow;
+mod bloom;
 mod surface;
 
+use bloom::{Area, BloomFrame};
+use crate::effect::Bloom;
 use crate::schema::{BlendMode, ParticleFxConfig};
 use crate::simulation::ParticleInstance;
 use path::Transform;
@@ -52,6 +55,10 @@ pub struct Renderer {
     raster: Rasterizer,
     coverage: Vec<f32>,
     glow: glow::GlowCache,
+    bloom: Option<Bloom>,
+    /// The frame layers draw on while bloom is on. Present exactly when
+    /// there is both a `bloom` and a viewport.
+    light: Option<BloomFrame>,
 }
 
 impl Default for Renderer {
@@ -62,7 +69,7 @@ impl Default for Renderer {
 
 impl Renderer {
     pub fn new() -> Self {
-        Self { viewport: None, frame: Vec::new(), raster: Rasterizer::new(), coverage: Vec::new(), glow: glow::GlowCache::new() }
+        Self { viewport: None, frame: Vec::new(), raster: Rasterizer::new(), coverage: Vec::new(), glow: glow::GlowCache::new(), bloom: None, light: None }
     }
 
     /// Allocates the frame. Returns the clamped field names, or an error for
@@ -98,12 +105,31 @@ impl Renderer {
         let mut frame = Vec::new();
         frame.try_reserve_exact(len).map_err(|_| "viewport frame could not be allocated")?;
         frame.resize(len, 0);
-        self.viewport = Some(Viewport { width: w, height: h, scale: s });
+        let viewport = Viewport { width: w, height: h, scale: s };
+        self.light = Self::light_for(self.bloom, viewport)?;
+        self.viewport = Some(viewport);
         self.frame = frame;
         // Glow sprites bake the scale-dependent stroke minimum in, and the
         // cache key does not carry the scale, so start fresh.
         self.glow.clear();
         Ok(clamped)
+    }
+
+    fn light_for(bloom: Option<Bloom>, viewport: Viewport) -> Result<Option<BloomFrame>, &'static str> {
+        let light = bloom.map(|bloom| BloomFrame::new(bloom, viewport).ok_or("the frame bloom needs could not be allocated"));
+        light.transpose()
+    }
+
+    /// Turns bloom on, off, or to other settings. The error is a working
+    /// frame the allocator will not give; the previous settings stand.
+    pub(crate) fn set_bloom(&mut self, bloom: Option<Bloom>) -> Result<(), &'static str> {
+        match (&mut self.light, bloom, self.viewport) {
+            (Some(light), Some(bloom), _) => light.bloom = bloom,
+            (_, _, Some(viewport)) => self.light = Self::light_for(bloom, viewport)?,
+            _ => {}
+        }
+        self.bloom = bloom;
+        Ok(())
     }
 
     pub fn viewport(&self) -> Option<Viewport> {
@@ -197,17 +223,49 @@ pub(super) fn rasterize_layer(layer: &Layer, transform: &Transform, size: f32, s
     }
 }
 
+/// Runs `$body` with `$pixels` bound to the frame layers draw on, noting
+/// that `$area` is about to be drawn.
+macro_rules! on_target {
+    ($renderer:expr, $area:expr, $pixels:ident => $body:expr) => {
+        match &mut $renderer.light {
+            Some(light) => {
+                let (x0, y0, x1, y1) = $area;
+                light.touch($crate::render::Area { x0, y0, x1, y1 });
+                let $pixels = &mut light.light[..];
+                $body
+            }
+            None => {
+                let ($pixels, _) = $renderer.frame.as_chunks_mut::<{ $crate::render::BYTES_PER_PIXEL }>();
+                $body
+            }
+        }
+    };
+}
+use on_target;
+
 impl Renderer {
     /// Clears the frame and draws every particle in buffer order. A no-op
     /// until a viewport is set.
     pub fn render(&mut self, particles: &[ParticleInstance], config: &ParticleFxConfig) {
         self.clear();
         self.draw(particles, config);
+        self.finish();
     }
 
     /// Makes the frame fully transparent.
     pub fn clear(&mut self) {
         self.frame.fill(0);
+        if let Some(light) = &mut self.light {
+            light.clear();
+        }
+    }
+
+    /// Completes the frame once every layer is drawn. With bloom off, there
+    /// is nothing left to do.
+    pub fn finish(&mut self) {
+        if let (Some(light), Some(vp)) = (&mut self.light, self.viewport) {
+            light.finish(self.frame.as_chunks_mut::<BYTES_PER_PIXEL>().0, vp.scale);
+        }
     }
 
     /// Draws every particle in buffer order over what the frame already
@@ -258,14 +316,15 @@ impl Renderer {
         let origin = [pl.cx - x0 as f32, pl.cy - y0 as f32];
         let transform = Transform::new(pl.size, pl.rotation, origin[0], origin[1]);
         let width = vp.width as usize;
-        let (pixels, _) = self.frame.as_chunks_mut::<BYTES_PER_PIXEL>();
 
         for layer in shape.layers {
             self.raster.resize(tw, th);
             rasterize_layer(layer, &transform, pl.size, vp.scale, &mut self.raster);
             self.raster.coverage_into(&mut self.coverage);
             let tile = Tile { coverage: &self.coverage, tw, th, x0, y0, origin };
-            blend::dispatch_blend!(mode, B => paint_layer::<B>(pixels, width, &tile, layer, pl.size, tint, alpha));
+            on_target!(self, (x0, y0, x1, y1), pixels => {
+                blend::dispatch_blend!(mode, B => paint_layer::<B, _>(pixels, width, &tile, layer, pl.size, tint, alpha))
+            });
         }
     }
 
@@ -294,7 +353,7 @@ impl Renderer {
         let max_radius = (vp.width as f32).hypot(vp.height as f32) + reach_estimate + 2.0;
         let (size, blur) = (size_q as f32 / 2.0, blur_q as f32 / 2.0);
         let bytes = glow::sprite_bytes_for_side(glow::sprite_side(shape, size, blur, vp.scale, max_radius));
-        let Self { glow, raster, coverage, frame, .. } = self;
+        let Self { glow, raster, coverage, .. } = self;
         let sprite = glow.get_or_build(key, bytes, || {
             glow::build_sprite(shape, size, blur, vp.scale, max_radius, raster, coverage)
         });
@@ -305,16 +364,15 @@ impl Renderer {
         let Some((x0, y0, x1, y1)) = tile_bounds(&vp, pl.cx, pl.cy, footprint) else { return };
         let (sin, cos) = pl.rotation.sin_cos();
         let width = vp.width as usize;
-        let (pixels, _) = frame.as_chunks_mut::<BYTES_PER_PIXEL>();
         // Any tint channel above one would break the visibility bound in
         // the stamp loop; colors are in range, but the guard costs nothing.
         let visible = glow::MIN_VISIBLE_ALPHA / tint[0].max(tint[1]).max(tint[2]).max(1.0);
         let stamp = GlowStamp { sprite, cx: pl.cx, cy: pl.cy, sin, cos, tint, alpha, visible, x0, y0, x1, y1 };
-        if shape.symmetric {
-            blend::dispatch_blend!(mode, B => stamp_glow_unrotated::<B>(pixels, width, &stamp));
+        on_target!(self, (x0, y0, x1, y1), pixels => if shape.symmetric {
+            blend::dispatch_blend!(mode, B => stamp_glow_unrotated::<B, _>(pixels, width, &stamp))
         } else {
-            blend::dispatch_blend!(mode, B => stamp_glow::<B>(pixels, width, &stamp));
-        }
+            blend::dispatch_blend!(mode, B => stamp_glow::<B, _>(pixels, width, &stamp))
+        });
     }
 }
 
@@ -327,7 +385,7 @@ impl Renderer {
 /// visible extent. This does not reproduce `stamp_glow` bit for bit (it
 /// resamples the same halo on a different grid); it is used only where the
 /// difference has no meaning.
-fn stamp_glow_unrotated<B: blend::Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]], width: usize, st: &GlowStamp) {
+fn stamp_glow_unrotated<B: blend::Blender, P: blend::Pixel>(pixels: &mut [P], width: usize, st: &GlowStamp) {
     let GlowStamp { sprite, cx, cy, tint, alpha, visible, x0, y0, x1, y1, .. } = *st;
     let side = sprite.side;
     let half = side as f32 * 0.5;
@@ -385,7 +443,7 @@ fn stamp_glow_unrotated<B: blend::Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]],
                 continue;
             }
             let src = [tint[0] * k, tint[1] * k, tint[2] * k, k];
-            blend::composite_pixel::<B>(src, &mut pixels[row_base + px_lo + i]);
+            P::composite::<B>(src, &mut pixels[row_base + px_lo + i]);
         }
     }
 }
@@ -403,8 +461,8 @@ struct Tile<'a> {
 
 /// Composites one layer's coverage into the frame. Generic over the blend
 /// mode so the per-pixel path has no match in it.
-fn paint_layer<B: blend::Blender>(
-    pixels: &mut [[u8; BYTES_PER_PIXEL]],
+fn paint_layer<B: blend::Blender, P: blend::Pixel>(
+    pixels: &mut [P],
     width: usize,
     tile: &Tile,
     layer: &Layer,
@@ -440,7 +498,7 @@ fn paint_layer<B: blend::Blender>(
                 let c = layer.paint.color_at(tint, t);
                 let k = cov * alpha;
                 let src = [c[0] * k, c[1] * k, c[2] * k, c[3] * k];
-                blend::composite_pixel::<B>(src, &mut pixels[row_base + txi]);
+                P::composite::<B>(src, &mut pixels[row_base + txi]);
             }
         }
     }
@@ -467,7 +525,7 @@ struct GlowStamp<'a> {
 
 /// Stamps a halo into the frame. Generic over the blend mode so the
 /// per-pixel path has no match in it.
-fn stamp_glow<B: blend::Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]], width: usize, st: &GlowStamp) {
+fn stamp_glow<B: blend::Blender, P: blend::Pixel>(pixels: &mut [P], width: usize, st: &GlowStamp) {
     let GlowStamp { sprite, cx, cy, sin, cos, tint, alpha, visible, x0, y0, x1, y1 } = *st;
     let half = sprite.side as f32 * 0.5;
     // The tile is the square around the rotated visible box, most of which
@@ -517,7 +575,7 @@ fn stamp_glow<B: blend::Blender>(pixels: &mut [[u8; BYTES_PER_PIXEL]], width: us
                 continue;
             }
             let src = [tint[0] * k, tint[1] * k, tint[2] * k, k];
-            blend::composite_pixel::<B>(src, &mut pixels[row_base + px]);
+            P::composite::<B>(src, &mut pixels[row_base + px]);
         }
     }
 }

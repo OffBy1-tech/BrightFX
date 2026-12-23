@@ -271,9 +271,9 @@ test("the render protocol reproduces the Rust frame", () => {
   sim.free();
 });
 
-// The first is made of particles; the second is surfaces alone, and its frame
-// must match to the byte.
-for (const [name, what] of [["ffi-layers", "a layered effect"], ["ffi-surface", "an effect of surfaces alone"]]) test(`${what} reproduces the Rust buffer, layer ranges, and frame`, () => {
+// The first is made of particles; the others are surfaces alone, and their
+// frames must match to the byte.
+for (const [name, what] of [["ffi-layers", "a layered effect"], ["ffi-surface", "an effect of surfaces alone"], ["ffi-bloom", "an effect with bloom"]]) test(`${what} reproduces the Rust buffer, layer ranges, and frame`, () => {
   const layersConfigJson = readFileSync(join(fixtures, `${name}.config.json`), "utf8");
   const layersExpected = JSON.parse(readFileSync(join(fixtures, `${name}.expected.json`), "utf8"));
   const layersBytes = new Uint8Array(readFileSync(join(fixtures, layersExpected.rgbaFile)));

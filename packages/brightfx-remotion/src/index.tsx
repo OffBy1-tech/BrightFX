@@ -230,6 +230,10 @@ export const BrightFX: React.FC<BrightFXProps> = ({
   useEffect(() => {
     if (skipped) console.warn(`BrightFX: sprite mode cannot draw surface layers, so these are skipped: ${skipped}`);
   }, [skipped]);
+  const unbloomed = mode === "sprite" && effect.layers !== undefined && (effect.bloom?.strength ?? 0) > 0;
+  useEffect(() => {
+    if (unbloomed) console.warn("BrightFX: sprite mode draws no frame, so the effect's bloom is ignored");
+  }, [unbloomed]);
 
   // Draw before paint, so Remotion's screenshot sees this frame's pixels.
   useLayoutEffect(() => {

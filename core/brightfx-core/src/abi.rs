@@ -209,16 +209,21 @@ impl AbiSimulation {
     /// of the track (its pre-roll before t=0) rather than stepping forward
     /// from a state the new track did not produce.
     pub fn set_config(&mut self, json: &str) -> String {
-        self.guard_mut(|sim| Self::set_config_inner(sim, json))
+        self.poisoning(|this| this.set_config_inner(json))
             .unwrap_or_else(|| err_envelope(POISONED_MESSAGE))
     }
 
-    fn set_config_inner(sim: &mut Composition, json: &str) -> String {
+    fn set_config_inner(&mut self, json: &str) -> String {
         let Parsed { effect, clamped, warnings } = match parse_json(json).and_then(parse_effect) {
             Ok(parsed) => parsed,
             Err(message) => return err_envelope(&message),
         };
-        sim.set_effect(effect);
+        // First, because it can fail, and then nothing may have changed.
+        #[cfg(feature = "render")]
+        if let Err(message) = self.renderer.set_bloom(effect.bloom) {
+            return err_envelope(message);
+        }
+        self.sim.set_effect(effect);
         ok_envelope_with_warnings(&clamped, &warnings)
     }
 

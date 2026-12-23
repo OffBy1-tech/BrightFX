@@ -19,24 +19,32 @@ const scene = JSON.parse(readFileSync(join(here, "..", "..", "brightfx-core", "e
 
 const median = (times) => [...times].sort((a, b) => a - b)[times.length >> 1].toFixed(2).padStart(7);
 console.log("layers at 1280x800 in wasm, ms per frame (median)");
-console.log("".padEnd(22), "first 10", "first 1 s", "after 3 s", "  worst");
-for (const [name, kinds] of [["all five", ["surface", "particles"]], ["two rings", ["surface"]], ["three particle layers", ["particles"]]]) {
+console.log("".padEnd(24), "first 10", "first 1 s", "after 2 s", "  worst");
+const both = ["surface", "particles"];
+for (const [name, kinds, radius] of [
+  ["two rings", ["surface"]],
+  ["three particle layers", ["particles"]],
+  ["all five", both],
+  ["with bloom, radius 24", both, 24],
+  ["with bloom, radius 100", both, 100],
+]) {
   const sim = new BrightFx(7n);
-  const config = JSON.stringify({ ...scene, layers: scene.layers.filter((layer) => kinds.includes(layer.kind)) });
+  const bloom = radius && { strength: 0.8, radius };
+  const config = JSON.stringify({ ...scene, bloom, layers: scene.layers.filter((layer) => kinds.includes(layer.kind)) });
   for (const result of [sim.setConfig(config), sim.setViewport(1280, 800, 1)]) {
     if (!JSON.parse(result).ok) throw new Error(result);
   }
   sim.seek(1.5);
   const start = performance.now();
   const [early, late, all] = [[], [], []];
-  for (let now = start; now - start < 5000; ) {
+  for (let now = start; now - start < 4000; ) {
     sim.render();
     const done = performance.now();
     all.push(done - now);
     if (done - start < 1000) early.push(done - now);
-    if (done - start > 3000) late.push(done - now);
+    if (done - start > 2000) late.push(done - now);
     now = done;
   }
-  console.log(name.padEnd(22), median(all.slice(0, 10)), median(early).padStart(9), median(late).padStart(9), Math.max(...all).toFixed(2).padStart(7));
+  console.log(name.padEnd(24), median(all.slice(0, 10)), median(early).padStart(9), median(late).padStart(9), Math.max(...all).toFixed(2).padStart(7));
   sim.free();
 }

@@ -77,7 +77,7 @@ const LayeredSpriteTest: React.FC = () => (
 // Surfaces alone: something to draw on every frame, and never a particle.
 const SurfaceFrameTest: React.FC = () => <BrightFX effect={surfaceEffect} seed={42} mode="frame" wasmSrc={WASM} />;
 const SurfaceSpriteTest: React.FC = () => (
-  <BrightFX effect={{ ...surfaceEffect }} seed={42} mode="sprite" wasmSrc={WASM} render={() => <div />} />
+  <BrightFX effect={{ ...surfaceEffect, bloom: { strength: 1, radius: 10 } } as Effect} seed={42} mode="sprite" wasmSrc={WASM} render={() => <div />} />
 );
 
 const EmptyFrameTest: React.FC = () => (

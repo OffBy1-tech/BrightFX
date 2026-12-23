@@ -260,11 +260,12 @@ test("an effect of surfaces alone draws the wrapper's frame", async () => {
   assert.ok(differing <= DIFF_BUDGET, `${differing} pixels differ beyond tolerance`);
 });
 
-test("sprite mode says once which surfaces it skips", async () => {
+test("sprite mode says once which surfaces it skips, and that it ignores bloom", async () => {
   const { output } = await render("SurfaceSpriteTest", FRAME, FRAME + 2, { pixels: false });
   assert.deepEqual(output.match(/sprite mode cannot draw .*/g), [
     "sprite mode cannot draw surface layers, so these are skipped: halo, wave, echo",
   ]);
+  assert.equal(output.match(/the effect's bloom is ignored/g)?.length, 1);
 });
 
 test("sprite mode tells render which layer a particle is in", async () => {

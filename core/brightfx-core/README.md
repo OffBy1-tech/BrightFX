@@ -120,8 +120,13 @@ On Apple M6, ms per frame:
 | two rings | 1.9 | 3.2 |
 | three particle layers | 1.9 | 4.3 |
 | all five | 3.8 | 7.5 |
+| all five with bloom, radius 24 | 6.0 | 11.0 |
+| all five with bloom, radius 100 | 6.9 | 13.2 |
 
-Building the wasm with `simd128` did not make it faster, so it is not used.
+Bloom's cost follows the area drawn on plus its spread, not the frame, and is
+budgeted at 4 ms natively. Building the wasm with `simd128` takes about 1 ms
+off the bloom rows and nothing off the rest. It is not used, since a browser
+without it could not load the package at all.
 
 The spec's budget is under 4 ms for the reference scene; it started at
 8.7 ms. Glow stamping is still the hot path. What keeps it at this cost:
@@ -212,6 +217,32 @@ has:
 
 `fit_track_json` (`fitTrack` in JavaScript) resizes a layered effect's shared
 path and each layer's own `track`. Offsets and sizes stay as authored.
+
+### Bloom
+
+`"bloom": { "strength": 0.8, "radius": 24 }` beside `layers` spreads light
+from bright areas across the whole frame, over every layer at once. It is
+separate from a particle layer's own `glowBloom`.
+
+| field | range | meaning |
+|---|---|---|
+| `strength` | 0-2 | how much of the blurred light is added back; 0 is off |
+| `radius` | 1-100 | how far the light spreads, in logical px |
+
+- It suits effects made of light. Every bright color counts as light, so
+  dense solid-colored particles such as confetti turn pastel.
+- It changes highlights as well as adding a halo: where `lighter` layers
+  overlap, light adds up past white and then eases towards it, instead of
+  clipping. A very low `strength` still does this.
+- Where there is more light than the layers' own alpha accounts for, alpha is
+  raised to the brightest channel, so a halo shows over whatever the host
+  puts behind the frame.
+- With bloom on, the renderer keeps a floating-point frame of 16 bytes a
+  pixel, about 33 MB at 1920x1080. It is allocated in `set_config` or
+  `set_viewport`, either of which returns an error if it cannot be. With
+  bloom off there is no such frame and nothing extra is done.
+- Like surfaces, it uses no platform math; `ffi-bloom` holds every harness to
+  the same bytes.
 
 ### Surfaces
 

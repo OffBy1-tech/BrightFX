@@ -225,6 +225,7 @@ impl Composition {
                 _ => {}
             }
         }
+        renderer.finish();
     }
 
     pub fn buffer(&self) -> &[ParticleInstance] {

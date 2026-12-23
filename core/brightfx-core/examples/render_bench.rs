@@ -7,7 +7,7 @@
 //! a fill-only benchmark cannot see the cost of stroked shapes (ring,
 //! bubble, rune, lightning-bolt), which allocate per segment when stroked.
 //!
-//! The layered scene is budgeted at 8 ms. `core/harnesses/node/bench.mjs`
+//! The layered scene is budgeted at 8 ms, and bloom at 4 more. `core/harnesses/node/bench.mjs`
 //! draws the same one, `layered_bench.json`, through the wasm build.
 
 use brightfx_core::abi::AbiSimulation;
@@ -55,8 +55,9 @@ fn scene(shape: ParticleShape, glow: bool) -> AbiSimulation {
 
 /// Two rings of radius 250 around three layers of 500 particles in all.
 /// `keep` picks its layers by kind.
-fn layered(keep: impl Fn(&str) -> bool) -> AbiSimulation {
+fn layered(bloom: serde_json::Value, keep: impl Fn(&str) -> bool) -> AbiSimulation {
     let mut effect: serde_json::Value = serde_json::from_str(include_str!("layered_bench.json")).unwrap();
+    effect["bloom"] = bloom;
     effect["layers"].as_array_mut().unwrap().retain(|layer| keep(layer["kind"].as_str().unwrap()));
     let mut sim = AbiSimulation::new(7);
     for envelope in [sim.set_config(&effect.to_string()), sim.set_viewport(1280, 800, 1.0)] {
@@ -98,13 +99,18 @@ fn main() {
     }
 
     println!("\nlayers at 1280x800, ms per frame");
-    let mut all = layered(|_| true);
+    let off = serde_json::Value::Null;
+    let mut all = layered(off.clone(), |_| true);
     assert_eq!(all.particle_count(), 500);
     for (name, mut sim) in [
-        ("two rings", layered(|kind| kind == "surface")),
-        ("three particle layers", layered(|kind| kind == "particles")),
+        ("two rings", layered(off.clone(), |kind| kind == "surface")),
+        ("three particle layers", layered(off.clone(), |kind| kind == "particles")),
     ] {
         println!("{name:<24} {:>6.2}", ms_per_frame(&mut sim, |sim| sim.render()));
     }
     println!("{:<24} {:>6.2}", "all five", ms_per_frame(&mut all, |sim| sim.render()));
+    for radius in [24, 100] {
+        let mut sim = layered(serde_json::json!({ "strength": 0.8, "radius": radius }), |_| true);
+        println!("{:<24} {:>6.2}", format!("with bloom, radius {radius}"), ms_per_frame(&mut sim, |sim| sim.render()));
+    }
 }
