@@ -97,17 +97,15 @@ export type FlatEffectConfig = {
   cullMargin?: number | null;
 } & Record<string, unknown>;
 
-/** One layer of a version 6 effect: the fields of a flat config, except its
- *  metadata and `emitterTrack`, plus these. */
-export type ParticleLayer = {
-  kind: "particles";
+/** What every layer of a version 6 effect has. */
+type LayerFields = {
   /** Unique in the effect. `setConfig` matches layers by it, so a layer
-   *  keeps its live particles when others are added, removed, or moved. */
+   *  keeps playing when others are added, removed, or moved. */
   id: string;
   name?: string;
   /** `false`: not simulated and not drawn. Omitted means `true`. */
   enabled?: boolean;
-  /** 0..1, multiplied into each particle's alpha. Omitted means 1. */
+  /** 0..1, multiplied into the alpha of all the layer draws. Omitted means 1. */
   opacity?: number;
   /** Seconds before the layer starts, snapped up to 1/60 s. `seek` only. */
   delay?: number;
@@ -120,16 +118,57 @@ export type ParticleLayer = {
   /** The layer's own path and triggers. Duration and pre-roll are always
    *  the effect's. */
   track?: Pick<EmitterTrack, "keyframes" | "triggers"> | null;
+};
+
+/** A layer with the fields of a flat config, except its metadata and
+ *  `emitterTrack`. */
+export type ParticleLayer = LayerFields & {
+  kind: "particles";
   spinDirection?: SpinDirection;
   /** As on a flat config, for this layer alone. */
   cullMargin?: number | null;
 } & Record<string, unknown>;
 
+/** A shape drawn around the emitter, with no particles. */
+export type SurfaceLayer = LayerFields & {
+  kind: "surface";
+  surface: "ring";
+  /** `continuous` follows the emitter for the whole effect. `burst` starts
+   *  over at each burst, stays where it fired, and needs `life`. */
+  playback: "continuous" | "burst";
+  blendMode: "source-over" | "lighter" | "screen" | "color-dodge";
+  /** Logical px from the emitter to the bright line. */
+  radius: number;
+  /** Logical px the glow trails inward from the line. Omitted means 24. */
+  thickness?: number;
+  /** Multiply `radius` and `thickness`, from the start of the burst or
+   *  effect to its end. Omitted means 1. */
+  startScale?: number;
+  endScale?: number;
+  /** Degrees, and degrees per second. Seen only with `symmetry`. */
+  rotation?: number;
+  spin?: number;
+  /** Bright lobes around the ring. Omitted or 0 is even all the way round. */
+  symmetry?: number;
+  /** Seconds. An omitted `fadeOut` is a burst's whole `life`, and no fade
+   *  for a continuous surface. */
+  fadeIn?: number;
+  fadeOut?: number | null;
+  /** Seconds a burst lasts. */
+  life?: number | null;
+  /** The glow. */
+  primaryColor: string;
+  /** The line. */
+  secondaryColor: string;
+} & Record<string, unknown>;
+
+export type Layer = ParticleLayer | SurfaceLayer;
+
 /** A schema version 6 effect: up to 8 layers, the first at the back. */
 export type LayeredEffectConfig = {
   schemaVersion: number;
   emitterTrack?: EmitterTrack | null;
-  layers: ParticleLayer[];
+  layers: Layer[];
   /** These belong to each layer. */
   spinDirection?: undefined;
   cullMargin?: undefined;
@@ -348,8 +387,8 @@ export class Simulation {
   }
 
   /** Whether `render` has anything to draw. Ask this before skipping a
-   *  frame, not `particleCount() === 0`: not every kind of layer will be
-   *  made of particles. */
+   *  frame, not `particleCount() === 0`: a surface layer draws without
+   *  particles. */
   hasContent(): boolean {
     return this.sim.hasContent();
   }

@@ -6,7 +6,8 @@
 //!
 //! A version 6 particle layer is the flat body without its metadata and
 //! `emitterTrack`. It is parsed by the same `ParticleFxConfig`, with those
-//! fields filled in from the effect, so the two forms cannot drift.
+//! fields filled in from the effect, so the two forms cannot drift. A surface
+//! layer has a body of its own, `SurfaceConfig`.
 
 use crate::abi::{parse_config_value, unsupported_version_message};
 use crate::rng::mix64;
@@ -14,6 +15,7 @@ use crate::schema::{
     clamp_or_default, snap_up_to_grid, EmitterKeyframe, EmitterTrack, EmitterTrigger, ParticleFxConfig,
     LAYERED_SCHEMA_VERSION, MAX_EMITTER_TRACK_DURATION, SCHEMA_VERSION,
 };
+use crate::surface::SurfaceConfig;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -47,9 +49,15 @@ pub(crate) struct LayerSpec {
     pub delay_steps: u32,
     pub offset: (f32, f32),
     pub seed_key: u32,
-    /// Ready to simulate: `emitter_track` is the track this layer follows,
-    /// already moved by `offset`.
-    pub config: ParticleFxConfig,
+    pub body: LayerBody,
+}
+
+/// What a layer is made of, ready to play: its track is the one the layer
+/// follows, already moved by `offset`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LayerBody {
+    Particles(Box<ParticleFxConfig>),
+    Surface(SurfaceConfig),
 }
 
 /// An `Effect` and what to tell the host about it.
@@ -74,7 +82,7 @@ impl Effect {
                 delay_steps: 0,
                 offset: (0.0, 0.0),
                 seed_key: 0,
-                config,
+                body: LayerBody::Particles(Box::new(config)),
             }],
         }
     }
@@ -202,11 +210,12 @@ fn parse_layer(
     warnings: &mut Vec<String>,
 ) -> Result<LayerSpec, String> {
     let fields = layer.as_object_mut().ok_or("not an object")?;
-    match fields.get("kind").and_then(Value::as_str) {
-        Some("particles") => {}
+    let is_surface = match fields.get("kind").and_then(Value::as_str) {
+        Some("particles") => false,
+        Some("surface") => true,
         Some(other) => return Err(format!("unknown kind {other:?}")),
         None => return Err("missing kind".into()),
-    }
+    };
     let id = match fields.get("id").and_then(Value::as_str) {
         Some(id) if !id.is_empty() => id.to_string(),
         _ => return Err("missing or empty id".into()),
@@ -222,11 +231,15 @@ fn parse_layer(
     }
 
     let mut header: LayerHeader = serde_json::from_value(Value::Object(fields.clone())).map_err(|e| e.to_string())?;
-    for key in METADATA {
-        fields.insert(key.into(), effect.get(key).cloned().unwrap_or(Value::Null));
-    }
-    fields.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
-    let mut config: ParticleFxConfig = serde_json::from_value(layer).map_err(|e| e.to_string())?;
+    let mut body = if is_surface {
+        LayerBody::Surface(serde_json::from_value(layer).map_err(|e| e.to_string())?)
+    } else {
+        for key in METADATA {
+            fields.insert(key.into(), effect.get(key).cloned().unwrap_or(Value::Null));
+        }
+        fields.insert("schemaVersion".into(), json!(SCHEMA_VERSION));
+        LayerBody::Particles(serde_json::from_value(layer).map_err(|e| e.to_string())?)
+    };
 
     let mut report = |name: &str| clamped.push(format!("{at}.{name}"));
     let mut clamp = |value: &mut f32, fixed: f32, name: &str| {
@@ -243,15 +256,19 @@ fn parse_layer(
     clamp(&mut header.offset_x, bounded, "offsetX");
     let bounded = clamp_or_default(header.offset_y, -MAX_LAYER_OFFSET, MAX_LAYER_OFFSET, 0.0);
     clamp(&mut header.offset_y, bounded, "offsetY");
-    config.clamp_to_bounds().into_iter().for_each(&mut report);
-
-    warnings.extend(config.pool_warnings().into_iter().map(|warning| format!("{at}: {warning}")));
+    match &mut body {
+        LayerBody::Particles(config) => {
+            config.clamp_to_bounds().into_iter().for_each(&mut report);
+            warnings.extend(config.pool_warnings().into_iter().map(|warning| format!("{at}: {warning}")));
+        }
+        LayerBody::Surface(config) => config.clamp_to_bounds()?.into_iter().for_each(&mut report),
+    }
     if delay_steps > 0 && shared.is_none() {
         warnings.push(format!("{at}: delay does nothing without an emitterTrack"));
     }
 
     let offset = (header.offset_x, header.offset_y);
-    config.emitter_track = match (shared, header.track) {
+    let track = match (shared, header.track) {
         (None, None) => None,
         (None, Some(_)) => return Err("track needs the effect to have an emitterTrack, which sets the duration".into()),
         (Some(shared), None) => Some(moved(shared.clone(), offset)),
@@ -259,6 +276,13 @@ fn parse_layer(
             Some(moved(EmitterTrack { keyframes, triggers, ..shared.clone() }, offset))
         }
     };
+    match &mut body {
+        LayerBody::Particles(config) => config.emitter_track = track,
+        LayerBody::Surface(config) => {
+            config.track = track;
+            warnings.extend(config.track_warning().map(|warning| format!("{at}: {warning}")));
+        }
+    }
 
     Ok(LayerSpec {
         seed_key: header.seed_key.unwrap_or_else(|| key_from_id(&id)),
@@ -267,7 +291,7 @@ fn parse_layer(
         opacity: header.opacity,
         delay_steps,
         offset,
-        config,
+        body,
     })
 }
 
@@ -320,6 +344,16 @@ pub(crate) mod testing {
         layer
     }
 
+    /// A white ring of radius 40 as a layer, with `extra` fields set on it.
+    pub fn ring(id: &str, extra: Value) -> Value {
+        let mut layer = json!({
+            "kind": "surface", "id": id, "surface": "ring", "playback": "continuous", "blendMode": "lighter",
+            "radius": 40.0, "primaryColor": "#ffffff", "secondaryColor": "#ffffff",
+        });
+        layer.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        layer
+    }
+
     /// A version 6 effect on `flat()`'s track.
     pub fn layered(layers: Vec<Value>) -> Value {
         json!({
@@ -338,6 +372,69 @@ mod tests {
         parse_effect(value).unwrap()
     }
 
+    fn particles(layer: &LayerSpec) -> &ParticleFxConfig {
+        match &layer.body {
+            LayerBody::Particles(config) => config,
+            LayerBody::Surface(_) => panic!("{:?} is a surface", layer.id),
+        }
+    }
+
+    fn surface(layer: &LayerSpec) -> &SurfaceConfig {
+        match &layer.body {
+            LayerBody::Surface(config) => config,
+            LayerBody::Particles(_) => panic!("{:?} is made of particles", layer.id),
+        }
+    }
+
+    #[test]
+    fn a_surface_layer_parses_beside_a_particle_layer() {
+        let parsed = parse(layered(vec![layer("dust", json!({})), ring("halo", json!({ "offsetX": 5.0, "thickness": 7.0 }))]));
+        assert_eq!((parsed.clamped, parsed.warnings), (vec![], vec![]));
+        let halo = surface(&parsed.effect.layers[1]);
+        assert_eq!((halo.radius, halo.thickness, halo.start_scale, halo.end_scale), (40.0, 7.0, 1.0, 1.0));
+        // The effect's track, moved by the offset, like a particle layer's.
+        assert_eq!(halo.track.as_ref().unwrap().keyframes[0].x, 25.0);
+    }
+
+    #[test]
+    fn surface_fields_clamp_with_the_layers_path() {
+        let wild = json!({
+            "playback": "burst", "life": 1e9, "radius": -1.0, "thickness": 1e9, "startScale": -1.0, "endScale": 1e9,
+            "rotation": 1e9, "spin": -1e9, "symmetry": 1000, "fadeIn": -1.0, "fadeOut": 1e9,
+        });
+        let parsed = parse(layered(vec![ring("a", wild)]));
+        let fields = ["radius", "thickness", "startScale", "endScale", "rotation", "spin", "fadeIn", "fadeOut", "life", "symmetry"];
+        assert_eq!(parsed.clamped, fields.map(|field| format!("layers[0].{field}")));
+        assert_eq!(surface(&parsed.effect.layers[0]).radius, 0.0);
+    }
+
+    #[test]
+    fn a_surface_that_cannot_play_is_rejected() {
+        let mut no_radius = ring("a", json!({}));
+        no_radius.as_object_mut().unwrap().remove("radius");
+        for (bad, why) in [
+            (ring("a", json!({ "surface": "blob" })), "unknown variant `blob`"),
+            (ring("a", json!({ "playback": "burst" })), "burst playback needs life"),
+            (no_radius, "missing field `radius`"),
+        ] {
+            let error = parse_effect(layered(vec![bad])).unwrap_err();
+            assert!(error.starts_with("invalid config: layers[0]: ") && error.contains(why), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_surface_warns_when_it_has_no_end_to_work_towards() {
+        let warnings = |extra: Value| {
+            let mut effect = layered(vec![ring("a", extra)]);
+            effect["emitterTrack"] = Value::Null;
+            parse(effect).warnings.len()
+        };
+        assert_eq!(warnings(json!({})), 0);
+        assert_eq!(warnings(json!({ "endScale": 2.0 })), 1);
+        assert_eq!(warnings(json!({ "fadeOut": 1.0 })), 1);
+        assert_eq!(warnings(json!({ "playback": "burst", "life": 1.0, "endScale": 2.0 })), 0);
+    }
+
     fn rejection(value: Value) -> String {
         parse_effect(value).unwrap_err()
     }
@@ -348,7 +445,7 @@ mod tests {
         assert_eq!(parsed.effect.layers.len(), 1);
         let only = &parsed.effect.layers[0];
         assert_eq!((only.id.as_str(), only.seed_key, only.delay_steps, only.opacity), ("", 0, 0, 1.0));
-        assert_eq!(only.config, parse_config_value(flat()).unwrap());
+        assert_eq!(*particles(only), parse_config_value(flat()).unwrap());
         assert_eq!(layer_seed(42, 0), 42);
     }
 
@@ -359,7 +456,7 @@ mod tests {
         let mut expected = parse_config_value(flat()).unwrap();
         expected.gravity_y = 1.5;
         (expected.id, expected.name, expected.category) = ("test".into(), "Layered".into(), crate::Category::Magic);
-        assert_eq!(parsed.effect.layers[0].config, expected);
+        assert_eq!(*particles(&parsed.effect.layers[0]), expected);
         assert_eq!(parsed.effect.name, "Layered");
         assert_eq!(parsed.effect.duration, Some(4.0));
     }
@@ -429,7 +526,7 @@ mod tests {
     fn a_layers_own_track_replaces_the_path_but_not_the_duration() {
         let track = json!({ "keyframes": [], "triggers": [{ "time": 0.0, "kind": "burst" }] });
         let parsed = parse(layered(vec![layer("a", json!({ "track": track, "offsetX": 5.0 }))]));
-        let got = parsed.effect.layers[0].config.emitter_track.clone().unwrap();
+        let got = particles(&parsed.effect.layers[0]).emitter_track.clone().unwrap();
         assert_eq!((got.duration, got.preroll, got.triggers.len()), (4.0, 0.5, 1));
         assert_eq!(got.keyframes.iter().map(|k| (k.x, k.y)).collect::<Vec<_>>(), [(5.0, 0.0)]);
 

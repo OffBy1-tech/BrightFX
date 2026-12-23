@@ -318,38 +318,42 @@ func run() throws {
     print("  ok  the render protocol reproduces the Rust frame")
 
     // --- layers -----------------------------------------------------------------
-    let layersExpected: LayersExpectation = try decode("ffi-layers.expected.json")
-    let layersBytes = [UInt8](try Data(contentsOf: fixtures.appendingPathComponent(layersExpected.rgbaFile)))
-    guard layersExpected.nonzeroPixels > 500 else { throw Failure("layered fixture is vacuous") }
+    // The first is made of particles; the second is surfaces alone, and its
+    // frame must match to the byte.
+    for (name, what) in [("ffi-layers", "a layered effect"), ("ffi-surface", "an effect of surfaces alone")] {
+        let layersExpected: LayersExpectation = try decode("\(name).expected.json")
+        let layersBytes = [UInt8](try Data(contentsOf: fixtures.appendingPathComponent(layersExpected.rgbaFile)))
+        guard layersExpected.nonzeroPixels > 500 else { throw Failure("layered fixture is vacuous") }
 
-    guard let layersSim = bfx_simulation_new(layersExpected.seed) else { throw Failure("bfx_simulation_new returned NULL") }
-    defer { bfx_simulation_free(layersSim) }
-    guard bfx_layer_count(layersSim) == 1, bfx_duration(layersSim) == -1, !bfx_has_content(layersSim) else {
-        throw Failure("the default config is not one empty layer with no track")
-    }
-    try applyConfig(layersSim, try text("ffi-layers.config.json"), "layered config")
-    try applyViewport(layersSim, layersExpected.width, layersExpected.height, layersExpected.scale)
-    for time in layersExpected.seekTimes { bfx_seek(layersSim, time) }
-    try assertBufferMatches(
-        layersSim, count: layersExpected.particleCount, stride: layersExpected.particleFloats,
-        buffer: layersExpected.buffer, tolerance: layersExpected.tolerance)
+        guard let layersSim = bfx_simulation_new(layersExpected.seed) else { throw Failure("bfx_simulation_new returned NULL") }
+        defer { bfx_simulation_free(layersSim) }
+        guard bfx_layer_count(layersSim) == 1, bfx_duration(layersSim) == -1, !bfx_has_content(layersSim) else {
+            throw Failure("the default config is not one empty layer with no track")
+        }
+        try applyConfig(layersSim, try text("\(name).config.json"), "layered config")
+        try applyViewport(layersSim, layersExpected.width, layersExpected.height, layersExpected.scale)
+        for time in layersExpected.seekTimes { bfx_seek(layersSim, time) }
+        try assertBufferMatches(
+            layersSim, count: layersExpected.particleCount, stride: layersExpected.particleFloats,
+            buffer: layersExpected.buffer, tolerance: layersExpected.tolerance)
 
-    let ranges = (0..<bfx_layer_count(layersSim)).map {
-        LayerRange(start: bfx_layer_particle_start(layersSim, $0), count: bfx_layer_particle_count(layersSim, $0))
-    }
-    guard ranges == layersExpected.layers else { throw Failure("layer ranges diverged: \(ranges)") }
-    guard bfx_layer_particle_count(layersSim, UInt32(ranges.count)) == 0 else {
-        throw Failure("a layer that does not exist has particles")
-    }
-    guard bfx_duration(layersSim) == layersExpected.duration, bfx_has_content(layersSim) else {
-        throw Failure("duration or has_content diverged")
-    }
+        let ranges = (0..<bfx_layer_count(layersSim)).map {
+            LayerRange(start: bfx_layer_particle_start(layersSim, $0), count: bfx_layer_particle_count(layersSim, $0))
+        }
+        guard ranges == layersExpected.layers else { throw Failure("layer ranges diverged: \(ranges)") }
+        guard bfx_layer_particle_count(layersSim, UInt32(ranges.count)) == 0 else {
+            throw Failure("a layer that does not exist has particles")
+        }
+        guard bfx_duration(layersSim) == layersExpected.duration, bfx_has_content(layersSim) else {
+            throw Failure("duration or has_content diverged")
+        }
 
-    bfx_render(layersSim)
-    try assertFrameMatches(
-        layersSim, width: layersExpected.width, height: layersExpected.height, bytes: layersBytes,
-        channelTolerance: layersExpected.channelTolerance, maxDifferingPixels: layersExpected.maxDifferingPixels)
-    print("  ok  a layered effect reproduces the Rust buffer, layer ranges, and frame")
+        bfx_render(layersSim)
+        try assertFrameMatches(
+            layersSim, width: layersExpected.width, height: layersExpected.height, bytes: layersBytes,
+            channelTolerance: layersExpected.channelTolerance, maxDifferingPixels: layersExpected.maxDifferingPixels)
+        print("  ok  \(what) reproduces the Rust buffer, layer ranges, and frame")
+    }
 
     // --- culling and warnings ---------------------------------------------------
     // No viewport here (sprite mode): bfx_set_bounds is the only way to give

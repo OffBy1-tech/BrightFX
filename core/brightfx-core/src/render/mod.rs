@@ -8,6 +8,7 @@ mod path;
 mod paint;
 mod shapes;
 mod glow;
+mod surface;
 
 use crate::schema::{BlendMode, ParticleFxConfig};
 use crate::simulation::ParticleInstance;

@@ -6,6 +6,9 @@
 //! Sparkle-star is the reference scene; the other shapes are there because
 //! a fill-only benchmark cannot see the cost of stroked shapes (ring,
 //! bubble, rune, lightning-bolt), which allocate per segment when stroked.
+//!
+//! The layered scene is budgeted at 8 ms. `core/harnesses/node/bench.mjs`
+//! draws the same one, `layered_bench.json`, through the wasm build.
 
 use brightfx_core::abi::AbiSimulation;
 use brightfx_core::{BlendMode, ParticleFxConfig, ParticleShape};
@@ -50,6 +53,19 @@ fn scene(shape: ParticleShape, glow: bool) -> AbiSimulation {
     sim
 }
 
+/// Two rings of radius 250 around three layers of 500 particles in all.
+/// `keep` picks its layers by kind.
+fn layered(keep: impl Fn(&str) -> bool) -> AbiSimulation {
+    let mut effect: serde_json::Value = serde_json::from_str(include_str!("layered_bench.json")).unwrap();
+    effect["layers"].as_array_mut().unwrap().retain(|layer| keep(layer["kind"].as_str().unwrap()));
+    let mut sim = AbiSimulation::new(7);
+    for envelope in [sim.set_config(&effect.to_string()), sim.set_viewport(1280, 800, 1.0)] {
+        assert!(envelope.contains("\"ok\":true") && envelope.contains("\"clamped\":[]"), "{envelope}");
+    }
+    sim.seek(1.5);
+    sim
+}
+
 /// Milliseconds per frame over `measured` renders after a warmup.
 fn ms_per_frame(sim: &mut AbiSimulation, mut frame: impl FnMut(&mut AbiSimulation)) -> f64 {
     let warmup = 10;
@@ -80,4 +96,15 @@ fn main() {
         });
         println!("{:<14} {:>8.2} {:>10.2} {:>14.2}", format!("{shape:?}"), plain, steady, resizing);
     }
+
+    println!("\nlayers at 1280x800, ms per frame");
+    let mut all = layered(|_| true);
+    assert_eq!(all.particle_count(), 500);
+    for (name, mut sim) in [
+        ("two rings", layered(|kind| kind == "surface")),
+        ("three particle layers", layered(|kind| kind == "particles")),
+    ] {
+        println!("{name:<24} {:>6.2}", ms_per_frame(&mut sim, |sim| sim.render()));
+    }
+    println!("{:<24} {:>6.2}", "all five", ms_per_frame(&mut all, |sim| sim.render()));
 }

@@ -19,6 +19,7 @@ const pkg = join(here, "..");
 const fixtures = join(pkg, "..", "..", "core", "fixtures");
 const config = JSON.parse(readFileSync(join(fixtures, "ffi-seek.config.json"), "utf8"));
 const layersConfig = JSON.parse(readFileSync(join(fixtures, "ffi-layers.config.json"), "utf8"));
+const surfaceConfig = JSON.parse(readFileSync(join(fixtures, "ffi-surface.config.json"), "utf8"));
 const shared = JSON.parse(readFileSync(join(here, "fixtures", "probe-effects.json"), "utf8"));
 const withTriggers = (triggers) => ({ ...config, emitterTrack: { ...config.emitterTrack, triggers } });
 const FRAME = 30;
@@ -247,6 +248,23 @@ test("sprite mode still has a glyph at every visible particle", async () => {
 test("a layered effect draws the wrapper's frame", async () => {
   const differing = differingFromReference(await still("LayeredFrameTest"), FRAME, layersConfig);
   assert.ok(differing <= DIFF_BUDGET, `${differing} pixels differ beyond tolerance`);
+});
+
+test("an effect of surfaces alone draws the wrapper's frame", async () => {
+  const sim = referenceSim(surfaceConfig);
+  assert.equal(sim.particleCount(), 0);
+  sim.dispose();
+  const png = await still("SurfaceFrameTest");
+  assert.ok(painted(png) > 500, "nothing was drawn for a frame with no particles");
+  const differing = differingFromReference(png, FRAME, surfaceConfig);
+  assert.ok(differing <= DIFF_BUDGET, `${differing} pixels differ beyond tolerance`);
+});
+
+test("sprite mode says once which surfaces it skips", async () => {
+  const { output } = await render("SurfaceSpriteTest", FRAME, FRAME + 2, { pixels: false });
+  assert.deepEqual(output.match(/sprite mode cannot draw .*/g), [
+    "sprite mode cannot draw surface layers, so these are skipped: halo, wave, echo",
+  ]);
 });
 
 test("sprite mode tells render which layer a particle is in", async () => {
