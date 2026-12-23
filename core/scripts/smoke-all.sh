@@ -10,6 +10,16 @@ core="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The harnesses' release-verification knobs point them at prebuilt artifacts.
 # This script verifies the source tree, so never inherit them.
 unset BRIGHTFX_WASM_PKG BRIGHTFX_LIB_DIR BRIGHTFX_HEADERS_DIR BRIGHTFX_SWIFT_ARCH
+# Every fixture, golden, and preset with its content hash, so that a run which
+# rewrites, adds, or removes one shows, whatever is uncommitted already.
+recorded() {
+  (cd "$core/.." && git ls-files --cached --others --exclude-standard -- \
+    core/fixtures core/brightfx-core/tests/fixtures presets | sort | while IFS= read -r file; do
+    if [ -f "$file" ]; then echo "$(git hash-object "$file") $file"; fi
+  done)
+}
+before="$(recorded)"
+
 echo "==> versions are lockstep"
 "$core/scripts/check-version.sh" >/dev/null
 
@@ -25,11 +35,12 @@ if ! git -C "$core" diff --quiet -- brightfx-ffi/include/brightfx.h; then
 fi
 
 echo "==> fixtures and presets are not rewritten by a verify run"
-if ! git -C "$core" diff --quiet -- fixtures/ ../presets/; then
-  echo "ERROR: running the tests modified the fixtures or presets." >&2
+after="$(recorded)"
+if [ "$before" != "$after" ]; then
+  echo "ERROR: running the tests changed the fixtures or presets." >&2
   echo "BRIGHTFX_REGENERATE=1 is probably set in this environment, which turns" >&2
   echo "the fixture tests into a no-op that re-baselines instead of verifying." >&2
-  git -C "$core" --no-pager diff --stat -- fixtures/ ../presets/ >&2
+  diff <(echo "$before") <(echo "$after") >&2 || true
   exit 1
 fi
 
@@ -48,7 +59,18 @@ wasm-pack build "$core/brightfx-wasm" --target web --out-dir pkg-web
 # brightfx-remotion imports brightfx-js's built dist; `--workspaces` runs in
 # package.json array order, which is not a dependency order, so build the
 # wrapper explicitly first rather than relying on the array.
-(cd "$core/../packages" && npm ci && npm run build -w brightfx-js && npm test --workspaces)
+# `npm ci` empties every node_modules, and Remotion keeps the Chrome it
+# downloads in one, so carry that across. CI restores it from a cache.
+chrome="$core/../packages/brightfx-remotion/node_modules/.remotion"
+kept="$(mktemp -d)"
+if [ -d "$chrome" ]; then mv "$chrome" "$kept/"; fi
+(cd "$core/../packages" && npm ci)
+if [ -d "$kept/.remotion" ]; then
+  mkdir -p "$(dirname "$chrome")"
+  mv "$kept/.remotion" "$chrome"
+fi
+rmdir "$kept"
+(cd "$core/../packages" && npm run build -w brightfx-js && npm test --workspaces)
 
 echo
 echo "all BrightFX checks passed"

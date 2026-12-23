@@ -440,7 +440,7 @@ generators.
   golden regression suite (`tests/golden.rs`) and the FFI fixture test
   (`tests/ffi_fixture.rs`).
 - If you intentionally change simulation behavior, regenerate the golden
-  fixture: `BRIGHTFX_UPDATE_GOLDEN=1 cargo test -p brightfx-core --test golden`,
+  fixture: `BRIGHTFX_REGENERATE=1 cargo test -p brightfx-core --test golden`,
   then review the diff in `tests/fixtures/golden_fire.json` before
   committing — a diff here means every consuming platform's rendered output
   will change too.

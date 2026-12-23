@@ -226,7 +226,7 @@ test("frame mode still equals the wrapper's frame", async () => {
   assert.ok(differing <= DIFF_BUDGET, `${differing} pixels differ beyond tolerance`);
 });
 
-test("sprite mode still has a glyph at every visible particle", async () => {
+test("sprite mode still has a glyph at every visible particle, and nowhere else", async () => {
   const png = await still("SpriteModeTest");
   const sim = referenceSim();
   const particles = sim
@@ -241,6 +241,13 @@ test("sprite mode still has a glyph at every visible particle", async () => {
       png.data[i] > 200 && png.data[i + 1] < 60 && png.data[i + 3] > 100,
       `no red glyph at (${x}, ${y}): rgba(${png.data[i]}, ${png.data[i + 1]}, ${png.data[i + 2]}, ${png.data[i + 3]})`,
     );
+  }
+  // A glyph is 4 px square and may be turned, so its corners reach under 3 px.
+  const all = sim.particleList();
+  for (let i = 0; i < png.data.length; i += 4) {
+    if (png.data[i + 3] === 0) continue;
+    const [x, y] = [((i / 4) % W) + 0.5, Math.floor(i / 4 / W) + 0.5];
+    assert.ok(all.some((p) => Math.hypot(p.x - x, p.y - y) < 4), `something is drawn at (${x}, ${y}), away from every particle`);
   }
   sim.dispose();
 });
