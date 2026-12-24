@@ -160,6 +160,7 @@ export function App({ engine }: { engine: BrightFX }) {
           <label className="backdrop">
             Backdrop <input type="color" value={backdrop} onChange={(event) => setBackdrop(event.target.value)} />
           </label>
+          <a href="https://github.com/OffBy1-tech/BrightFX" target="_blank" rel="noreferrer">About BrightFX</a>
         </div>
       </header>
 

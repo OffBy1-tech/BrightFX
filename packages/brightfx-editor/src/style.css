@@ -38,6 +38,7 @@ input[type="color"] { width: 30px; height: 26px; padding: 2px; border: 1px solid
 .group { display: flex; align-items: center; gap: 5px; }
 .push { margin-left: auto; }
 .bar .push { gap: 14px; }
+.bar a { color: inherit; }
 .switch { display: flex; }
 .switch button { border-radius: 0; margin-left: -1px; }
 .switch button:first-child { border-radius: 5px 0 0 5px; }
