@@ -5,8 +5,8 @@ compiled for the web, macOS, and Windows — so an effect behaves identically
 everywhere it runs.
 
 > **Status: early.** The simulation core, its FFI boundary, and its renderer
-> are built and verified. The [web editor](packages/brightfx-editor) is a first
-> version — see [Where this is](#where-this-is).
+> are built and verified. The [web editor](https://offby1-tech.github.io/BrightFX/) is a
+> first version — see [Where this is](#where-this-is).
 
 ## Why
 
@@ -126,8 +126,8 @@ position every frame.
   frame.
 - Presets: eight effects under `presets/`, generated from code, each with
   a golden frame. `moon-seal` is the first with layers.
-- Web editor: a first version, in `packages/brightfx-editor`. It runs
-  locally and is not hosted anywhere yet.
+- Web editor: a first version, in `packages/brightfx-editor`, hosted at
+  <https://offby1-tech.github.io/BrightFX/>.
 
 **Not built yet**
 

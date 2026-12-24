@@ -1,0 +1,85 @@
+# Publishes the web editor (packages/brightfx-editor) to GitHub Pages:
+# https://offby1-tech.github.io/BrightFX/
+#
+# A push to main that changes the editor, or anything it is built from,
+# publishes it. It carries main's engine, which may be ahead of the last
+# release. A pull request that changes this file builds the site and
+# publishes nothing. smoke.yml tests the editor on every pull request.
+#
+# The repository's Pages source must be set to "GitHub Actions".
+#
+# Third-party and actions/* steps are pinned by full commit SHA, with the
+# release tag in a comment. Dependabot (.github/dependabot.yml) proposes
+# the bumps.
+
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages.yml
+      - .github/actions/setup-brightfx/**
+      - rust-toolchain.toml
+      - core/**
+      - packages/**
+      - presets/**
+  pull_request:
+    paths:
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time. A newer push waits for the one under way.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build the editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-brightfx
+        with:
+          wasm-tools: "true"
+          node: "true"
+          dotnet: "false"
+
+      - name: Engine for the web
+        run: wasm-pack build core/brightfx-wasm --target web --out-dir pkg-web
+
+      - name: Editor
+        working-directory: packages
+        run: |
+          npm ci
+          npm run build -w brightfx-js
+          npm run build -w brightfx-editor
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: packages/brightfx-editor/dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

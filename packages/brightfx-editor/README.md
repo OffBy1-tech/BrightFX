@@ -5,8 +5,12 @@ emitter's path and triggers, and bloom. It opens and saves `.brightfx.json`
 files. The preview is the engine itself, through
 [`brightfx-js`](../brightfx-js), so it shows what a host will draw.
 
-It is a static site with no server and no accounts, and is not published to
-npm.
+**Use it at https://offby1-tech.github.io/BrightFX/.** It is a static site with
+no server and no accounts: a file you open stays on your computer. It is not
+published to npm.
+
+`.github/workflows/pages.yml` publishes it from `main`, so its engine can be
+ahead of the last release.
 
 ## Running it
 
