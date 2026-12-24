@@ -6,6 +6,7 @@
 //! white, and writes the RGBA8 frame. Plain arithmetic only, like
 //! `render::surface`, so it gives the same bytes on every target.
 
+use crate::fmath::{least, most};
 use super::blend::{Blender, Pixel};
 use super::Viewport;
 use crate::effect::Bloom;
@@ -221,7 +222,7 @@ fn blur_row(src: &[Light], dst: &mut [Light], radius: f32) {
         let after = at(x + n + 1);
         for c in 0..4 {
             sum[c] += enter[c] - leave[c];
-            o[c] = ((sum[c] + (leave[c] + after[c]) * edge) * scale).max(0.0);
+            o[c] = most((sum[c] + (leave[c] + after[c]) * edge) * scale, 0.0);
         }
     }
 }
@@ -275,8 +276,11 @@ fn add_row(out: &mut [Light], src: &[Light], gain: f32, replace: bool) {
 /// Unchanged up to `KNEE`, then easing towards 1 and never reaching it.
 #[inline(always)]
 fn ease(x: f32) -> f32 {
-    let over = (x - KNEE).max(0.0) * (1.0 / (1.0 - KNEE));
-    x.min(KNEE) + (1.0 - KNEE) * over / (1.0 + over)
+    if x <= KNEE {
+        return x;
+    }
+    let over = (x - KNEE) * (1.0 / (1.0 - KNEE));
+    KNEE + (1.0 - KNEE) * over / (1.0 + over)
 }
 
 #[inline(never)]
@@ -294,7 +298,7 @@ fn finish_row(out: &mut [[u8; 4]], light: &[Light], top: &[Light], bottom: &[Lig
         }
         // Light has no opacity of its own. Where there is more of it than
         // the layers' alpha accounts for, the brightest channel is it.
-        let alpha = l[3].min(1.0).max(c[0]).max(c[1]).max(c[2]);
+        let alpha = most(most(most(least(l[3], 1.0), c[0]), c[1]), c[2]);
         *o = [c[0], c[1], c[2], alpha].map(|v| (v * 255.0 + 0.5) as u8);
     }
 }

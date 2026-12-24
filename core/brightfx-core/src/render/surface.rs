@@ -4,7 +4,7 @@
 
 use super::blend::{self, Blender, Pixel};
 use super::{on_target, tile_bounds, Renderer, Viewport};
-use crate::fmath::{cos_turns, sin_turns, turns};
+use crate::fmath::{cos_turns, least, most, sin_turns, turns};
 use crate::schema::BlendMode;
 use crate::surface::{Figure, SurfaceShape, MAX_SURFACE_SYMMETRY};
 
@@ -20,7 +20,7 @@ const INVISIBLE: f32 = 1.0 / 512.0;
 /// 1 at 0, easing to exactly 0 at 1, so a ring has an edge to clip to.
 #[inline(always)]
 fn bump(q: f32) -> f32 {
-    let k = (1.0 - q * q).max(0.0);
+    let k = most(1.0 - q * q, 0.0);
     k * k
 }
 
@@ -50,8 +50,22 @@ trait Shade {
     /// Nothing is drawn beyond the first radius, or within the second.
     fn reach(&self) -> (f32, f32);
     /// Brightness, 0..=1, and how far the color is from primary to
-    /// secondary, at an offset from the center.
-    fn at(&self, dx: f32, dy: f32) -> (f32, f32);
+    /// secondary, at offsets from the center along a row.
+    fn shade(&self, dx: &Batch, dy: f32) -> (Batch, Batch);
+}
+
+/// Neighboring pixels, shaded together so the compiler can use vector
+/// instructions where the target has them.
+type Batch = [f32; 16];
+
+/// `f` of each index.
+#[inline(always)]
+fn batch(f: impl Fn(usize) -> f32) -> Batch {
+    let mut out = [0.0; 16];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = f(i);
+    }
+    out
 }
 
 impl Renderer {
@@ -102,14 +116,18 @@ fn rows<B: Blender, P: Pixel>(pixels: &mut [P], vp: Viewport, shade: &impl Shade
 #[inline(never)]
 fn span<B: Blender, P: Pixel>(row: &mut [P], dx0: f32, dy: f32, shade: &impl Shade, figure: &Figure) {
     let (primary, secondary) = (figure.primary, figure.secondary);
-    for (i, pixel) in row.iter_mut().enumerate() {
-        let (light, hot) = shade.at(dx0 + i as f32, dy);
-        let k = light * figure.alpha;
-        if k < INVISIBLE {
-            continue;
+    for (n, pixels) in row.chunks_mut(16).enumerate() {
+        // Whole numbers from the first pixel, so a pixel has the same offset
+        // whichever batch it is in.
+        let (light, hot) = shade.shade(&batch(|i| dx0 + (n * 16 + i) as f32), dy);
+        for (i, pixel) in pixels.iter_mut().enumerate() {
+            let k = light[i] * figure.alpha;
+            if k < INVISIBLE {
+                continue;
+            }
+            let mix = |c: usize| (primary[c] + (secondary[c] - primary[c]) * hot[i]) * k;
+            P::composite::<B>([mix(0), mix(1), mix(2), k], pixel);
         }
-        let mix = |c: usize| (primary[c] + (secondary[c] - primary[c]) * hot) * k;
-        P::composite::<B>([mix(0), mix(1), mix(2), k], pixel);
     }
 }
 
@@ -139,15 +157,20 @@ impl Shade for Ring {
     }
 
     #[inline(always)]
-    fn at(&self, dx: f32, dy: f32) -> (f32, f32) {
-        let d = (dx * dx + dy * dy).sqrt() - self.radius;
-        let hot = bump((d / self.line).abs().min(1.0));
-        // Quadratic toward the line, so the glow hugs it, and a shorter one
-        // outside. The two meet at the line, where both are 1.
-        let k = (1.0 - if d < 0.0 { -d / self.tail } else { d / self.halo }).max(0.0);
-        let glow = k * k;
-        let sweep = if self.lobes == 0.0 { 1.0 } else { 0.55 + 0.45 * cos_turns((turns(dy, dx) - self.turn) * self.lobes) };
-        ((0.72 * glow + 0.28 * hot) * sweep, hot)
+    fn shade(&self, dx: &Batch, dy: f32) -> (Batch, Batch) {
+        let d = batch(|i| (dx[i] * dx[i] + dy * dy).sqrt() - self.radius);
+        let hot = batch(|i| bump(least((d[i] / self.line).abs(), 1.0)));
+        let light = batch(|i| {
+            // Quadratic toward the line, so the glow hugs it, and a shorter
+            // one outside. The two meet at the line, where both are 1.
+            let k = most(1.0 - if d[i] < 0.0 { -d[i] / self.tail } else { d[i] / self.halo }, 0.0);
+            0.72 * (k * k) + 0.28 * hot[i]
+        });
+        if self.lobes == 0.0 {
+            return (light, hot);
+        }
+        let sweep = batch(|i| 0.55 + 0.45 * cos_turns((turns(dy, dx[i]) - self.turn) * self.lobes));
+        (batch(|i| light[i] * sweep[i]), hot)
     }
 }
 
@@ -225,33 +248,47 @@ impl Shade for Seal {
     }
 
     #[inline(always)]
-    fn at(&self, dx: f32, dy: f32) -> (f32, f32) {
-        let (x, y) = (dx / self.radius, dy / self.radius);
-        let r = (x * x + y * y).sqrt();
+    fn shade(&self, dx: &Batch, dy: f32) -> (Batch, Batch) {
+        const ARC: f32 = std::f32::consts::TAU;
         let w = self.width;
+        let y = dy / self.radius;
+        let x = batch(|i| dx[i] / self.radius);
+        let r = batch(|i| (x[i] * x[i] + y * y).sqrt());
 
-        let mut light = line(r - 0.97, w) + 0.6 * line(r - 0.9, w * 0.8) + 0.8 * line(r - Self::STAR, w);
-        if r > Self::STAR {
-            const ARC: f32 = std::f32::consts::TAU;
-            let angle = turns(y, x) - self.rim_turn;
-            let tick = fold(angle * self.ticks) * r * ARC / self.ticks;
-            light += 0.7 * line(tick, w * 0.8) * smooth(0.9, 0.915, r) * smooth(0.97, 0.955, r);
-            let across = fold(angle * self.circles) * r * ARC / self.circles;
-            let along = r - Self::CIRCLES;
-            let d = (across * across + along * along).sqrt();
-            light += 0.9 * line(d - Self::CIRCLE, w) + line(d, w * 2.0);
-        } else if self.points > 0 {
-            let mut nearest = f32::MAX;
-            for normal in &self.normals[..self.points] {
-                nearest = nearest.min((x * normal[0] + y * normal[1] - self.chord).abs());
+        let mut light = batch(|i| line(r[i] - 0.97, w) + 0.6 * line(r[i] - 0.9, w * 0.8) + 0.8 * line(r[i] - Self::STAR, w));
+        if r.iter().any(|&r| r > Self::STAR) {
+            let angle = batch(|i| turns(y, x[i]) - self.rim_turn);
+            // Between two of the rim's circles, and exactly 0 elsewhere.
+            let mut ticks = [0.0; 16];
+            if r.iter().any(|&r| r > 0.9 && r < 0.97) {
+                ticks = batch(|i| {
+                    let tick = fold(angle[i] * self.ticks) * r[i] * ARC / self.ticks;
+                    0.7 * line(tick, w * 0.8) * smooth(0.9, 0.915, r[i]) * smooth(0.97, 0.955, r[i])
+                });
             }
-            light += line(nearest, w) + 0.6 * line(r - self.chord * 0.72, w);
+            let circles = batch(|i| {
+                let across = fold(angle[i] * self.circles) * r[i] * ARC / self.circles;
+                let along = r[i] - Self::CIRCLES;
+                let d = (across * across + along * along).sqrt();
+                0.9 * line(d - Self::CIRCLE, w) + line(d, w * 2.0)
+            });
+            light = batch(|i| if r[i] > Self::STAR { light[i] + ticks[i] + circles[i] } else { light[i] });
+        }
+        if self.points > 0 && r.iter().any(|&r| r <= Self::STAR) {
+            let mut nearest = [f32::MAX; 16];
+            for normal in &self.normals[..self.points] {
+                let across = y * normal[1];
+                nearest = batch(|i| least(nearest[i], (x[i] * normal[0] + across - self.chord).abs()));
+            }
+            let star = batch(|i| line(nearest[i], w) + 0.6 * line(r[i] - self.chord * 0.72, w));
+            light = batch(|i| if r[i] > Self::STAR { light[i] } else { light[i] + star[i] });
         }
 
-        let pulse = 0.88 + 0.12 * cos_turns(self.phase - r);
-        let light = (light.min(1.0) + 0.05 * smooth(0.0, 1.0, r)) * pulse * smooth(self.edge, 1.0, r);
-        let light = light.min(1.0);
-        (light, light * light)
+        let light = batch(|i| {
+            let pulse = 0.88 + 0.12 * cos_turns(self.phase - r[i]);
+            least((least(light[i], 1.0) + 0.05 * smooth(0.0, 1.0, r[i])) * pulse * smooth(self.edge, 1.0, r[i]), 1.0)
+        });
+        (light, batch(|i| light[i] * light[i]))
     }
 }
 
@@ -302,28 +339,25 @@ impl Tier {
     #[inline(always)]
     fn at(&self, r: f32, angle: f32, width: f32) -> (f32, f32) {
         let v = r / self.length;
-        if v > 1.0 + 4.0 * width {
-            return (0.0, 0.0);
-        }
         // -1..=1 across one petal, and what one of that is in distance.
         let u = 2.0 * fold((angle - self.turn - self.curl * v * v) * self.count);
         let unit = r * std::f32::consts::PI / self.count;
         // Half-width along the petal: narrow at the heart, full past the
         // middle, pointed at the tip.
-        let along = v.min(1.0);
+        let along = least(v, 1.0);
         let cube = along * along * along;
         let (root, taper) = (along.sqrt(), 1.0 - cube);
         let half = 1.02 * root * taper;
         // The distance across to the outline, divided by the outline's slope
         // so the rim is as wide at the tip as at the sides.
-        let slope = 1.02 * (0.5 * taper - 3.0 * cube) / root.max(0.05) * unit / r.max(1e-6) * v;
+        let slope = 1.02 * (0.5 * taper - 3.0 * cube) / most(root, 0.05) * unit / most(r, 1e-6) * v;
         let d = (u.abs() - half) * unit / (1.0 + slope * slope).sqrt();
-        let fade = bump(((v - 1.0).max(0.0) / (4.0 * width)).min(1.0));
+        let fade = bump(least(most(v - 1.0, 0.0) / (4.0 * width), 1.0));
         let cover = smooth(0.6 * width, -1.2 * width, d) * fade;
         let rim = (line(d, width) + 0.22 * line(d, width * 4.0)) * fade;
         let vein = line(u * unit, width * 0.8) * (1.0 - 0.9 * along);
         let q = u / (half + 0.05);
-        let silk = 0.07 + 0.3 * cube + 0.12 * (q * q).min(1.0);
+        let silk = 0.07 + 0.3 * cube + 0.12 * least(q * q, 1.0);
         (rim * (0.35 + 0.65 * along) + cover * (silk + 0.4 * vein), cover)
     }
 }
@@ -334,19 +368,24 @@ impl Shade for Petals {
     }
 
     #[inline(always)]
-    fn at(&self, dx: f32, dy: f32) -> (f32, f32) {
-        let r = (dx * dx + dy * dy).sqrt() / self.radius;
-        let angle = turns(dy, dx);
-        let [back, middle, front] = &self.tiers;
-        let (light, _) = back.at(r, angle, self.width);
-        let (nearer, cover) = middle.at(r, angle, self.width);
-        let light = light * (1.0 - 0.72 * cover) + nearer;
-        let (nearer, cover) = front.at(r, angle, self.width);
-        let light = light * (1.0 - 0.78 * cover) + nearer;
-        let heart = line(r, 0.1) + 0.3 * line(r, 0.28);
-        let light = (light + heart).min(1.0) * smooth(self.edge, 1.0, r);
+    fn shade(&self, dx: &Batch, dy: f32) -> (Batch, Batch) {
+        let r = batch(|i| (dx[i] * dx[i] + dy * dy).sqrt() / self.radius);
+        let angle = batch(|i| turns(dy, dx[i]));
+        let mut light = [0.0; 16];
+        for (tier, veil) in self.tiers.iter().zip([0.0, 0.72, 0.78]) {
+            // Past the tips there is nothing, and it covers nothing.
+            let end = 1.0 + 4.0 * self.width;
+            if r.iter().any(|&r| r / tier.length <= end) {
+                light = batch(|i| {
+                    let (nearer, cover) = tier.at(r[i], angle[i], self.width);
+                    light[i] * (1.0 - veil * cover) + nearer
+                });
+            }
+        }
+        let heart = batch(|i| line(r[i], 0.1) + 0.3 * line(r[i], 0.28));
+        let light = batch(|i| least(light[i] + heart[i], 1.0) * smooth(self.edge, 1.0, r[i]));
         // The heart and the brightest rims take the secondary color.
-        (light, (heart + 0.6 * light * light).min(1.0))
+        (light, batch(|i| least(heart[i] + 0.6 * light[i] * light[i], 1.0)))
     }
 }
 

@@ -27,12 +27,25 @@ pub(crate) fn sin_turns(x: f32) -> f32 {
 #[inline(always)]
 pub(crate) fn turns(y: f32, x: f32) -> f32 {
     let (ax, ay) = (x.abs(), y.abs());
-    let q = ax.min(ay) / ax.max(ay).max(1e-9);
+    let q = least(ax, ay) / most(most(ax, ay), 1e-9);
     let s = q * q;
     let a = q * (0.999_866 + s * (-0.330_299_5 + s * (0.180_141 + s * (-0.085_133 + s * 0.020_835_1)))) / TAU;
     let a = if ay > ax { 0.25 - a } else { a };
     let a = if x < 0.0 { 0.5 - a } else { a };
     if y < 0.0 { -a } else { a }
+}
+
+/// The smaller of two numbers. `f32::min` also promises which it returns if
+/// one is NaN, which wasm has no instruction for: there it is three compares.
+#[inline(always)]
+pub(crate) fn least(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+/// The larger of two numbers, neither of them NaN.
+#[inline(always)]
+pub(crate) fn most(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
 }
 
 #[cfg(test)]
