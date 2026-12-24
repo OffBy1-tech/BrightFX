@@ -48,6 +48,11 @@ export interface BrightFXProps {
    *  layers; `particle.layer` is its index. Surface layers have no
    *  particles, so this mode skips them, with a warning. */
   render?: (particle: Particle, index: number, layerId: string | undefined) => React.ReactNode;
+  /** Composition px per px of the effect, 0.25 to 8: 2 draws everything
+   *  twice as large, positions included, measured from the top left. To
+   *  size an effect without moving its path, fit the path to the smaller
+   *  frame first: `fitTrack(effect, from, [width / scale, height / scale])`. */
+  scale?: number;
   /** Overrides `staticFile(DEFAULT_WASM_PATH)`. */
   wasmSrc?: string;
   style?: React.CSSProperties;
@@ -56,7 +61,8 @@ export interface BrightFXProps {
 /** One simulation per mounted component. Holds Remotion's render until the
  *  wasm has initialized and the config is loaded, then releases it.
  *
- *  `viewport` allocates a frame (frame mode). `bounds` is for a host that
+ *  `viewport` allocates a frame (frame mode), drawn at its `scale`, 1 if
+ *  omitted. `bounds` is for a host that
  *  draws its own sprites: it gives the simulation a size for `cullMargin`
  *  without allocating a frame. A viewport sets the bounds itself, so
  *  `bounds` is ignored when a `viewport` is given. A viewport the
@@ -75,7 +81,7 @@ export function useBrightFX(
   effect: EffectConfig,
   seed: number,
   wasmSrc: string,
-  viewport: { width: number; height: number } | null,
+  viewport: { width: number; height: number; scale?: number } | null,
   bounds: { width: number; height: number } | null = null,
 ): Simulation | null {
   const [loaded, setLoaded] = useState<{
@@ -84,6 +90,7 @@ export function useBrightFX(
     usesBounds: boolean;
     width: number;
     height: number;
+    scale: number;
     boundsWidth: number;
     boundsHeight: number;
   } | null>(null);
@@ -96,6 +103,7 @@ export function useBrightFX(
   const usesBounds = !hasViewport && bounds != null;
   const viewportWidth = viewport?.width ?? 0;
   const viewportHeight = viewport?.height ?? 0;
+  const viewportScale = viewport?.scale ?? 1;
   const boundsWidth = usesBounds ? bounds.width : 0;
   const boundsHeight = usesBounds ? bounds.height : 0;
 
@@ -128,7 +136,7 @@ export function useBrightFX(
         }
         for (const warning of result.warnings ?? []) console.warn(`BrightFX: ${warning}`);
         if (hasViewport) {
-          const v = created.setViewport(viewportWidth, viewportHeight, 1);
+          const v = created.setViewport(viewportWidth, viewportHeight, viewportScale);
           if (!v.ok) throw new Error(`BrightFX viewport rejected: ${v.error}`);
         } else if (usesBounds) {
           // Only without a viewport: a viewport already set the bounds, and
@@ -145,6 +153,7 @@ export function useBrightFX(
           usesBounds,
           width: viewportWidth,
           height: viewportHeight,
+          scale: viewportScale,
           boundsWidth,
           boundsHeight,
         });
@@ -158,7 +167,7 @@ export function useBrightFX(
       created?.dispose();
       setLoaded(null);
     };
-  }, [effectJson, seed, wasmSrc, hasViewport, usesBounds, viewportWidth, viewportHeight, boundsWidth, boundsHeight]);
+  }, [effectJson, seed, wasmSrc, hasViewport, usesBounds, viewportWidth, viewportHeight, viewportScale, boundsWidth, boundsHeight]);
 
   // `Object.is`, not `===`: a NaN size must still match the simulation
   // built for it, as React's dependency check already treats it.
@@ -167,6 +176,7 @@ export function useBrightFX(
     loaded.usesBounds === usesBounds &&
     Object.is(loaded.width, viewportWidth) &&
     Object.is(loaded.height, viewportHeight) &&
+    Object.is(loaded.scale, viewportScale) &&
     Object.is(loaded.boundsWidth, boundsWidth) &&
     Object.is(loaded.boundsHeight, boundsHeight)
     ? loaded.sim
@@ -180,18 +190,21 @@ export const BrightFX: React.FC<BrightFXProps> = ({
   window: timeWindow,
   mode = "frame",
   render,
+  scale = 1,
   wasmSrc,
   style,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const src = wasmSrc ?? staticFile(DEFAULT_WASM_PATH);
+  // The engine would draw at the nearest it can, and sprites at any size.
+  if (!(scale >= 0.25 && scale <= 8)) throw new Error(`BrightFX: scale must be from 0.25 to 8, not ${scale}`);
   const sim = useBrightFX(
     effect,
     seed,
     src,
-    mode === "frame" ? { width, height } : null,
-    mode === "sprite" ? { width, height } : null,
+    mode === "frame" ? { width, height, scale } : null,
+    mode === "sprite" ? { width: width / scale, height: height / scale } : null,
   );
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -219,8 +232,9 @@ export const BrightFX: React.FC<BrightFXProps> = ({
   const particles = useMemo(() => {
     if (!sim || !visible || mode !== "sprite") return [];
     sim.seek(time);
-    return sim.particleList();
-  }, [sim, visible, mode, time]);
+    const list = sim.particleList();
+    return scale === 1 ? list : list.map((p) => ({ ...p, x: p.x * scale, y: p.y * scale, size: p.size * scale }));
+  }, [sim, visible, mode, time, scale]);
 
   // The ids rather than the effect: a host may pass a new object each frame.
   const skipped =

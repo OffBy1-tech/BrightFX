@@ -82,8 +82,31 @@ Sprite mode calls `render` once per particle instead:
 | `window` | `[number, number]` | — | Seconds; outside it nothing renders and no seek happens. Often optional — see [Empty frames](#empty-frames). |
 | `mode` | `"frame" \| "sprite"` | `"frame"` | `frame` blits the rasterized frame; `sprite` calls `render` per particle. May change from frame to frame; the switch reloads the simulation. |
 | `render` | `(particle, index, layerId) => ReactNode` | — | Required in sprite mode. `layerId` is the `id` of the particle's layer, `undefined` for an effect without layers. Surface layers have no particles, so sprite mode skips them and warns once. It ignores an effect's `bloom` the same way. |
+| `scale` | `number` | `1` | Composition px per px of the effect, 0.25 to 8. See [Size](#size). |
 | `wasmSrc` | `string` | `staticFile(DEFAULT_WASM_PATH)` | Overrides where the wasm is fetched from. |
 | `style` | `CSSProperties` | — | Merged onto the wrapping `AbsoluteFill`. |
+
+## Size
+
+An effect is authored in pixels, usually for 1920x1080. `scale` draws all of it
+larger or smaller, positions included, measured from the top left. An effect
+authored at 1920x1080 fills a 3840x2160 composition at `scale={2}`.
+
+To change how large the particles and shapes are but keep the path where it is,
+fit the path to the frame divided by `scale`:
+
+```tsx
+const scale = 1.5;
+const { width, height } = useVideoConfig();
+const fitted = useMemo(
+  () => engine.fitTrack(effect, [1920, 1080], [width / scale, height / scale]),
+  [engine, effect, width, height],
+);
+
+<BrightFX effect={fitted} scale={scale} />
+```
+
+In sprite mode the particles passed to `render` are already scaled.
 
 ## Culling bounds
 
