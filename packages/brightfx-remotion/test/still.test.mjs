@@ -35,7 +35,9 @@ process.chdir(pkg);
 // A browser that Remotion closes is reopened on the next request. On a tab
 // crash Remotion closes the browser it was handed and renders on in one of
 // its own; without this, every render after the crash would fail on the
-// closed browser, not just the one that crashed.
+// closed browser, not just the one that crashed. Nothing closes Remotion's
+// own, which would keep this process running for good, so `npm test` passes
+// --test-force-exit: on exit, Remotion closes every browser it started.
 let browser = null;
 async function liveBrowser() {
   if (!browser) {
@@ -183,18 +185,18 @@ function probeShown(png, name) {
 
 const engine = await BrightFX.init(readFileSync(join(pkg, "..", "brightfx-js", "wasm", "brightfx_wasm_bg.wasm")));
 
-function referenceSim(effect = config, frame = FRAME) {
+function referenceSim(effect = config, frame = FRAME, scale = 1) {
   const sim = engine.create(SEED);
   assert.equal(sim.setConfig(effect).ok, true);
-  assert.equal(sim.setViewport(W, H, 1).ok, true);
+  assert.equal(sim.setViewport(W, H, scale).ok, true);
   sim.seek(frame / FPS);
   return sim;
 }
 
 // How many pixels of `png` differ from the wrapper's own frame at `frame`,
 // compared in premultiplied space, outside the probe box.
-function differingFromReference(png, frame = FRAME, effect = config) {
-  const sim = referenceSim(effect, frame);
+function differingFromReference(png, frame = FRAME, effect = config, scale = 1) {
+  const sim = referenceSim(effect, frame, scale);
   sim.render();
   const expected = sim.frame().data;
   sim.dispose();
@@ -250,6 +252,31 @@ test("sprite mode still has a glyph at every visible particle, and nowhere else"
     assert.ok(all.some((p) => Math.hypot(p.x - x, p.y - y) < 4), `something is drawn at (${x}, ${y}), away from every particle`);
   }
   sim.dispose();
+});
+
+test("frame mode at a scale equals the wrapper's frame at it", async () => {
+  const png = await still("ScaledFrameTest");
+  const differing = differingFromReference(png, FRAME, config, 1.5);
+  assert.ok(differing <= DIFF_BUDGET, `${differing} pixels differ beyond tolerance`);
+  assert.ok(differingFromReference(png) > DIFF_BUDGET, "vacuous: the scale changes nothing");
+});
+
+test("sprite mode at a scale scales the bounds, and each particle's place and size", async () => {
+  const { calls, frames: [png] } = await render("ScaledSpriteTest", FRAME, FRAME);
+  assert.deepEqual(sizing(calls), [{ method: "setBounds", args: [W / 1.5, H / 1.5] }]);
+  const sim = referenceSim(config, FRAME, 1.5);
+  const particles = sim.particleList().map((p) => ({ x: p.x * 1.5, y: p.y * 1.5, size: p.size * 1.5, a: p.a }));
+  sim.dispose();
+  const red = (x, y) => {
+    const i = (Math.floor(y) * W + Math.floor(x)) * 4;
+    return png.data[i] > 200 && png.data[i + 3] > 80;
+  };
+  const inside = particles.filter((p) => p.a > 0.5 && p.size > 5 && p.x > 24 && p.x < W - 24 && p.y > 0 && p.y < H);
+  assert.ok(inside.length > 3, `vacuous: ${inside.length} particles in frame`);
+  for (const p of inside) {
+    const near = 2 * p.size - 2;
+    assert.ok(red(p.x, p.y) && red(p.x - near, p.y) && red(p.x + near, p.y), `no glyph ${4 * p.size} px wide at (${p.x}, ${p.y})`);
+  }
 });
 
 test("a layered effect draws the wrapper's frame", async () => {

@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "sync-public": "node scripts/sync-public.mjs",
-    "test": "npm run build && npm run sync-public && node --test test/*.test.mjs"
+    "test": "npm run build && npm run sync-public && node --test --test-force-exit test/*.test.mjs"
   },
   "dependencies": {
     "brightfx-js": "^0.5.0"

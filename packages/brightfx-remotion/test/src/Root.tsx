@@ -60,6 +60,20 @@ const SpriteModeTest: React.FC = () => (
   />
 );
 
+const SCALE = 1.5;
+const ScaledFrameTest: React.FC = () => <BrightFX effect={effect} seed={42} scale={SCALE} wasmSrc={WASM} />;
+const ScaledSpriteTest: React.FC = () => (
+  <BrightFX
+    effect={effect}
+    seed={42}
+    scale={SCALE}
+    mode="sprite"
+    wasmSrc={WASM}
+    // Large, so that a pixel of layout rounding does not hide a wrong size.
+    render={(p) => <div style={{ width: 4 * p.size, height: 4 * p.size, background: "#ff0000" }} />}
+  />
+);
+
 const LayeredFrameTest: React.FC = () => <BrightFX effect={layeredEffect} seed={42} mode="frame" wasmSrc={WASM} />;
 
 const LayeredSpriteTest: React.FC = () => (
@@ -165,6 +179,8 @@ export const Root: React.FC = () => (
   <>
     <Composition id="FrameModeTest" component={FrameModeTest} durationInFrames={60} {...size} />
     <Composition id="SpriteModeTest" component={SpriteModeTest} durationInFrames={60} {...size} />
+    <Composition id="ScaledFrameTest" component={ScaledFrameTest} durationInFrames={60} {...size} />
+    <Composition id="ScaledSpriteTest" component={ScaledSpriteTest} durationInFrames={60} {...size} />
     <Composition id="LayeredFrameTest" component={LayeredFrameTest} durationInFrames={60} {...size} />
     <Composition id="LayeredSpriteTest" component={LayeredSpriteTest} durationInFrames={60} {...size} />
     <Composition id="SurfaceFrameTest" component={SurfaceFrameTest} durationInFrames={60} {...size} />
