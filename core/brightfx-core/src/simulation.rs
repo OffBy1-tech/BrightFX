@@ -194,6 +194,8 @@ impl StepState {
 #[derive(Debug)]
 pub(crate) struct BakedTrack {
     pub keyframes: Vec<EmitterKeyframe>,
+    /// Whether `keyframes` is in time order, as nearly every track is.
+    ascending: bool,
     /// In chronological order, which is also fire-step order. Triggers
     /// must be evaluated in time order regardless of how they were
     /// authored -- an out-of-order StopContinuous/StartContinuous pair
@@ -305,6 +307,10 @@ impl Simulation {
     /// config is clamped as `new` clamps it.
     pub fn set_config(&mut self, mut config: ParticleFxConfig) {
         config.clamp_to_bounds();
+        if self.only_drawing_differs(&config) {
+            self.config = config;
+            return;
+        }
         self.palette = build_palette(&config);
         self.baked_track = build_baked_track(&config);
         self.config = config;
@@ -316,6 +322,29 @@ impl Simulation {
         // The (possibly new) `cullMargin` applies to what is already there,
         // so a render without a step does not show particles it would drop.
         self.recull();
+    }
+
+    /// Whether `next` moves, spawns, and colors every particle as the
+    /// current config does. The fields taken from it here are read by the
+    /// renderer or by no one, so what has been simulated still stands: an
+    /// editor's glow slider does not replay a long pre-roll at every move.
+    fn only_drawing_differs(&self, next: &ParticleFxConfig) -> bool {
+        let now = ParticleFxConfig {
+            schema_version: next.schema_version,
+            id: next.id.clone(),
+            name: next.name.clone(),
+            category: next.category,
+            description: next.description.clone(),
+            author: next.author.clone(),
+            icon: next.icon.clone(),
+            shape: next.shape,
+            blend_mode: next.blend_mode,
+            glow_bloom: next.glow_bloom,
+            glow_radius: next.glow_radius,
+            sound_on_spawn: next.sound_on_spawn,
+            ..self.config.clone()
+        };
+        now == *next
     }
 
     /// Sets the logical-pixel rectangle `[0, width] x [0, height]` that
@@ -588,7 +617,7 @@ impl Simulation {
             let authored = (k + 1) as i64 - track.preroll_steps as i64;
             let t_next = (authored as f32 * PLAYBACK_STEP).min(track.duration_cap);
 
-            let (x, y, vx, vy) = sample_track(&track.keyframes, t_next);
+            let (x, y, vx, vy) = sample_track(&track, t_next);
             // Update position/velocity for this step before evaluating
             // triggers, so a `Burst` firing this step spawns at the
             // correct sampled position.
@@ -635,7 +664,7 @@ impl Simulation {
             }
         }
         self.reset();
-        let (x0, y0, vx0, vy0) = sample_track(&track.keyframes, -track.preroll);
+        let (x0, y0, vx0, vy0) = sample_track(track, -track.preroll);
         self.place_emitter(x0, y0, vx0, vy0, false);
         self.fire_triggers(track, 0);
         0
@@ -972,7 +1001,8 @@ fn evaluate_alpha_curve(p: &Particle, progress: f32) -> f32 {
     }
 }
 
-pub(crate) fn sample_track(kfs: &[EmitterKeyframe], t: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn sample_track(track: &BakedTrack, t: f32) -> (f32, f32, f32, f32) {
+    let kfs = &track.keyframes[..];
     if kfs.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
@@ -980,7 +1010,10 @@ pub(crate) fn sample_track(kfs: &[EmitterKeyframe], t: f32) -> (f32, f32, f32, f
         let k = &kfs[0];
         return (k.x, k.y, k.vx.unwrap_or(0.0), k.vy.unwrap_or(0.0));
     }
-    for w in kfs.windows(2) {
+    // The first pair around `t`. In time order that is the one ending at the
+    // first keyframe not before it; otherwise look at each in turn.
+    let first = if track.ascending { kfs.partition_point(|k| k.time < t).saturating_sub(1) } else { 0 };
+    for w in kfs[first..].windows(2) {
         let (a, b) = (&w[0], &w[1]);
         if t >= a.time && t <= b.time {
             let span = (b.time - a.time).max(f32::EPSILON);
@@ -1073,7 +1106,8 @@ pub(crate) fn bake_track(track: &EmitterTrack) -> BakedTrack {
         })
         .collect();
 
-    BakedTrack { keyframes, triggers, duration_cap, preroll, preroll_steps }
+    let ascending = keyframes.is_sorted_by(|a, b| a.time <= b.time);
+    BakedTrack { keyframes, ascending, triggers, duration_cap, preroll, preroll_steps }
 }
 
 #[cfg(test)]
@@ -1836,6 +1870,64 @@ mod tests {
         let mut fresh = Simulation::new(other, 5);
         fresh.seek(0.25);
         assert_eq!(buffer_bits(&sim), buffer_bits(&fresh));
+    }
+
+    #[test]
+    fn a_change_to_how_particles_are_drawn_replays_nothing() {
+        let old = prerolled_config(0.5, 0.0, -30.0, 60.0);
+        type Edit = fn(&mut ParticleFxConfig);
+        let drawn: [Edit; 5] = [
+            |c| c.shape = ParticleShape::Heart,
+            |c| c.blend_mode = BlendMode::Screen,
+            |c| c.glow_bloom = !c.glow_bloom,
+            |c| c.glow_radius += 5.0,
+            |c| c.name.push('!'),
+        ];
+        let simulated: [Edit; 5] = [
+            |c| c.gravity_y += 0.1,
+            |c| c.start_size += 1.0,
+            |c| c.primary_color = "#123456".into(),
+            |c| c.emitter.spawn_burst_size += 1,
+            |c| c.cull_margin = Some(5.0),
+        ];
+        for (edits, kept) in [(drawn, true), (simulated, false)] {
+            for (i, edit) in edits.into_iter().enumerate() {
+                let mut sim = Simulation::new(old.clone(), 5);
+                sim.seek(0.25);
+                let mut new = old.clone();
+                edit(&mut new);
+                sim.set_config(new.clone());
+                assert_eq!((sim.preroll_saved, sim.is_baked()), (kept, kept), "edit {i}, kept: {kept}");
+                assert_eq!(sim.config(), &new);
+                for time in [0.25, 0.5, 0.1] {
+                    sim.seek(time);
+                    let mut fresh = Simulation::new(new.clone(), 5);
+                    fresh.seek(time);
+                    assert!(fresh.particle_count() > 0, "vacuous");
+                    assert_eq!(buffer_bits(&sim), buffer_bits(&fresh), "edit {i} at {time}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_ordered_track_samples_as_a_scan_of_it_does() {
+        let mut rng = Rng::new(3);
+        let mut time = 0.0;
+        let keyframes = (0..400)
+            .map(|i| {
+                // Some share a time, and some gaps are uneven.
+                time += [0.0, 0.25, 0.1][i % 3];
+                EmitterKeyframe { time, x: rng.range(0.0, 900.0), y: rng.range(0.0, 900.0), vx: None, vy: None }
+            })
+            .collect();
+        let mut track = bake_track(&EmitterTrack { duration: 60.0, preroll: 0.0, keyframes, triggers: vec![] });
+        assert!(track.ascending);
+        let at: Vec<f32> = (-10..5000).map(|i| i as f32 * 0.01).chain(track.keyframes.iter().map(|k| k.time)).collect();
+        let sample = |track: &BakedTrack| at.iter().map(|&t| sample_track(track, t)).collect::<Vec<_>>();
+        let found = sample(&track);
+        track.ascending = false;
+        assert_eq!(found, sample(&track));
     }
 
     #[test]

@@ -269,7 +269,7 @@ impl Surface {
         } else {
             match self.config.playback {
                 SurfacePlayback::Continuous => {
-                    let (x, y, _, _) = sample_track(&track.keyframes, local.max(0.0) as f32);
+                    let (x, y, _, _) = sample_track(track, local.max(0.0) as f32);
                     let span = (track.duration_cap as f64 - delay).max(0.0);
                     Some(Instance { x, y, age: local.max(0.0), span: Some(span) })
                 }
@@ -280,7 +280,7 @@ impl Surface {
                     // for particles.
                     let last = bursts.map(|trigger| trigger.time.max(-track.preroll)).rfind(|&at| started(at));
                     last.map(|at| {
-                        let (x, y, _, _) = sample_track(&track.keyframes, at);
+                        let (x, y, _, _) = sample_track(track, at);
                         Instance { x, y, age: (local - at as f64).max(0.0), span: self.config.life.map(f64::from) }
                     })
                 }
