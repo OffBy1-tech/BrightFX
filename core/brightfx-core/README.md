@@ -169,9 +169,9 @@ platforms. CI does not run it, since an intended change should fail it.
 
 ## Layers
 
-**In progress: schema version 6 can still change until a release carries
-it.** A version 6 file stacks up to 8 layers in one effect. A layer is made
-of particles or is a [surface](#surfaces), a shape drawn around the emitter.
+A schema version 6 file, new in v0.5.0, stacks up to 8 layers in one effect.
+A layer is made of particles or is a [surface](#surfaces), a shape drawn
+around the emitter.
 Versions 1-5 load and play as before, as one layer.
 
 ```json
