@@ -296,7 +296,18 @@ export function Inspector({ doc, layer, item, setItem, removeItem, change, repor
               aria-label="Layer name" value={layer.name ?? layer.id}
               onChange={(event) => change((now) => model.editLayer(now, layer.id, "name", event.target.value), `${layer.id} name`)}
             />
-            <button onClick={() => change((now) => model.duplicateLayer(now, layer.id))} disabled={doc.layers.length >= model.MAX_LAYERS}>Duplicate</button>
+            <button
+              disabled={doc.layers.length >= model.MAX_LAYERS}
+              onClick={() => {
+                const next = model.duplicateLayer(doc, layer.id);
+                change(() => next);
+                // The copy is what the next edit is for.
+                setItem(null);
+                setSelected(next.layers.find((candidate) => !doc.layers.includes(candidate))!.id);
+              }}
+            >
+              Duplicate
+            </button>
             <button
               onClick={() => {
                 setItem(null);

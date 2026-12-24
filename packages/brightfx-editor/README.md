@@ -58,4 +58,5 @@ draw your own.
 `npm test -w brightfx-editor` type-checks and builds the site, then runs the
 document model against the real engine: every preset must draw the same frame
 once opened and save as the file it was, and every limit in `fields.ts` must be
-the engine's own.
+the engine's own. Last, it uses the built site in Google Chrome, which must be
+installed: layers, dragging, undo, presets, and files.
