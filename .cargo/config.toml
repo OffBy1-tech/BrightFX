@@ -3,3 +3,8 @@
 # the cwd, and the scripts run cargo from the root with --manifest-path.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Vector instructions for the web build. Every browser since Safari 16.4
+# (March 2023) has them; one without cannot load the package.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

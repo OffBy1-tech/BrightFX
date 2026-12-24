@@ -5,6 +5,9 @@ simulation logic of its own — every method is a one-to-one call into the
 core — and exists only to give JS/TS callers a typed, ergonomic surface over
 that boundary.
 
+It needs WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4 (March 2023), or
+Node 16.4, or later.
+
 ## Install
 
 Not on the npm registry yet. Install from the tarball attached to a GitHub

@@ -124,9 +124,9 @@ On Apple M6, ms per frame:
 | all five with bloom, radius 100 | 6.6 | 11.4 |
 
 Bloom's cost follows the area drawn on plus its spread, not the frame, and is
-budgeted at 4 ms natively. Building the wasm with `simd128` takes over a
-third off a frame of large surfaces with bloom, and nothing off particles. It
-is not used, since a browser without it could not load the package at all.
+budgeted at 4 ms natively. The wasm is built with
+`simd128`, which takes over a third off a frame of large surfaces with bloom,
+and nothing off particles.
 
 The spec's budget is under 4 ms for the reference scene; it started at
 8.7 ms. Glow stamping is still the hot path. What keeps it at this cost:
