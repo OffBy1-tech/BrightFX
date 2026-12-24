@@ -1,6 +1,7 @@
 //! The four canvas compositing modes on premultiplied RGBA, and the pixel
 //! read-modify-write into the RGBA8 frame.
 
+use crate::fmath::{least, most};
 use crate::schema::BlendMode;
 
 /// Blends premultiplied `src` onto premultiplied `dst`.
@@ -15,10 +16,10 @@ pub(crate) fn blend(mode: BlendMode, s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
             sa + da * (1.0 - sa),
         ],
         BlendMode::Lighter => [
-            (s[0] + d[0]).min(1.0),
-            (s[1] + d[1]).min(1.0),
-            (s[2] + d[2]).min(1.0),
-            (sa + da).min(1.0),
+            least(s[0] + d[0], 1.0),
+            least(s[1] + d[1], 1.0),
+            least(s[2] + d[2], 1.0),
+            least(sa + da, 1.0),
         ],
         BlendMode::Screen => [
             s[0] + d[0] - s[0] * d[0],
@@ -60,9 +61,9 @@ pub(crate) trait Blender {
     /// what it had above that is covered by the source's alpha.
     #[inline(always)]
     fn blend_light(s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
-        let mut out = Self::blend(s, d.map(|v| v.min(1.0)));
+        let mut out = Self::blend(s, d.map(|v| least(v, 1.0)));
         for i in 0..3 {
-            out[i] += (d[i] - 1.0).max(0.0) * (1.0 - s[3]);
+            out[i] += most(d[i] - 1.0, 0.0) * (1.0 - s[3]);
         }
         out
     }
@@ -94,7 +95,7 @@ impl Blender for Lighter {
     /// Adds without a cap: bright overlaps are what bloom spreads.
     #[inline(always)]
     fn blend_light(s: [f32; 4], d: [f32; 4]) -> [f32; 4] {
-        [s[0] + d[0], s[1] + d[1], s[2] + d[2], (s[3] + d[3]).min(1.0)]
+        [s[0] + d[0], s[1] + d[1], s[2] + d[2], least(s[3] + d[3], 1.0)]
     }
 }
 
