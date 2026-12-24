@@ -14,7 +14,11 @@ export interface Item { owner: string | null; list: ItemList; index: number }
 export type Change = (change: (doc: Doc) => Doc, key?: string) => void;
 export type Aspect = "wide" | "tall";
 
-const typing = (target: EventTarget | null) => target instanceof HTMLElement && target.closest("input, select, textarea, dialog") !== null;
+const within = (target: EventTarget | null, selector: string) => target instanceof HTMLElement && target.closest(selector) !== null;
+/** Where Cmd+Z belongs to the text being typed. */
+const TEXT = "input:not([type=checkbox], [type=range], [type=color]), textarea, dialog";
+/** Where Space and Delete already mean something. */
+const CONTROL = "input, select, textarea, dialog";
 
 export function App({ engine }: { engine: BrightFX }) {
   const [history, setHistory] = useState(() => start(model.newDoc()));
@@ -101,8 +105,8 @@ export function App({ engine }: { engine: BrightFX }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (typing(event.target)) return;
       const command = event.metaKey || event.ctrlKey;
+      if (within(event.target, command ? TEXT : CONTROL)) return;
       if (command && event.key.toLowerCase() === "z") step(event.shiftKey ? redo : undo);
       else if (command && event.key.toLowerCase() === "s") save();
       else if (command || event.altKey) return;
